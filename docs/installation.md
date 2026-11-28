@@ -32,6 +32,8 @@ The manager downloads the published `homelab-source.tar.gz` asset, checks its SH
 
 From a source checkout, `sudo ./install.sh` opens that checkout's wizard directly. The source script is not a standalone release asset. `--help` and `--dry-run` change nothing; dry-run prints a plan rather than validating the host. Download to a file instead of piping into Bash.
 
+Use **w** after application startup for ordered onboarding with fixed actions, saved progress and the [detailed manual procedures](manual-steps.md). Use **g** in the installer for the resumable [complete setup guide](reinstall-guide.md), including native accounts, integrations, router/device tasks and acceptance tests. Each manual section is recorded only after your confirmation. The terminal supports color and adapts to its width; set `NO_COLOR=1` for plain output.
+
 ## Guided steps
 
 | Step | Action |
@@ -49,7 +51,17 @@ From a source checkout, `sudo ./install.sh` opens that checkout's wizard directl
 | 11. Operations | Initialize/check backups; install units and explicitly select firewall, timers and boot services |
 | 12. Update | Review a stable source release, back up prepared state and reopen the new wizard |
 
-`p` runs read-only discovery; `d` closes local remote routes; `0` exits. Use `back` or `cancel` in ordinary forms. A blank secret cancels its step. After interruption, inspect the result before retrying a provider operation.
+`a` inspects/adopts existing managed stacks and records application evidence; `?` lists application tools with prerequisites (their keys also work directly); `m` configures media paths, native download/indexer connections and targeted sync; `l` registers one explicitly mapped existing title without monitoring/search; `j` initializes/verifies the native Jellyfin owner, registers libraries and applies viewer/LAN policies; `f` scopes FileBrowser users and cleans verified bootstrap credentials; `c` configures Bazarr/Jellyfin; `o` provisions restricted native OIDC providers; `i` handles AI budgets, bootstrap, persistent OIDC and approved model operations; `k` bootstraps/verifies the Kuma owner and reconciles monitors/selected Resend notifications; `b` installs the version-matched Beszel host agent; `t` reconciles an enrolled Tailscale server’s narrow route/admin sources; `r` reviews single-address Radarr proxy trust; `v` verifies staged SQLite databases and offers isolated PostgreSQL import tests. `p` runs read-only discovery; `d` closes local remote routes; `0` exits. Use `back` or `cancel` in ordinary forms. A blank secret cancels its step. After interruption, inspect the result before retrying a provider operation.
+
+## Application evidence and adoption
+
+Use **a** after deployment or to adopt an existing managed stack without restarting it. Choose `adopt`, select a stack, inspect its resource/storage gates and container status, then confirm selection. Adoption never grants application acceptance. Existing stack-wide confirmations are retained as historical state but do not authorize new publication.
+
+For each application, `configured` records your review of native settings, `inspect` checks container status, `test` checks a supported native API (Radarr, Sonarr, Prowlarr, qBittorrent, Jellyfin, Bazarr, FileBrowser and Kuma), and `confirm` records the listed manual acceptance tests. `revoke` removes acceptance. API checks use native keys over stdin inside the container, never a browser redirect. An API success proves availability, not browser SSO or download/indexer correctness. Unsupported API checks remain unverified; they can still receive explicit manual acceptance after configuration and startup checks.
+
+Each action saves immediately to the protected state file. Reopen **a** after `back`, Ctrl-C or reconnecting SSH. Redeployment invalidates affected application checks and confirmations. New tunnel publication requires per-application confirmation. Revoking evidence does not close an already published route: use **d** to disable the tunnel if access should stop immediately.
+
+Preview the real menu without root, Docker or host configuration using `python3 scripts/lib/installer.py --preview`. `NO_COLOR=1` disables ANSI output.
 
 ## Configuration and resume
 
@@ -72,8 +84,10 @@ Do not create a second configuration with divergent values. Choosing a custom da
 
 ## Personal checks and failures
 
-You still complete MFA enrollment/recovery, allowed/denied-user tests, router DHCP, Jellyfin owner/libraries and other applications' native owners/API keys. Optional Tailscale, Beszel agent, Samba and terminal SSH keys require their documented manual setup. Open WebUI starts with signup disabled: use the external first-owner bootstrap override in [AI onboarding](ai.md) before publishing it. Backup scheduling requires a successful staged restore confirmation.
+You still complete MFA enrollment/recovery, allowed/denied-user tests, router DHCP, Jellyfin device/playback tests and other applications' native owners/API keys. Jellyfin owner/library/viewer setup is available through **j**. Fresh FileBrowser deployment collects its owner password before startup; verify it and use **f > cleanup** before publishing. Tailscale enrollment/grants, Samba and terminal SSH keys require their documented manual setup. Beszel **b** installs the reviewed agent binary/unit; obtaining its hub credentials and verifying actual host metrics remain manual. Open WebUI starts with signup disabled: use **i > bootstrap**, then verify login and run **i > cleanup**, as described in [AI onboarding](ai.md) before publishing it. Backup scheduling requires a successful staged restore confirmation.
 
 Missing mounts, secrets, conflicting provider records or failed TLS checks stop the affected step without deleting existing state. Never create media directories under an unmounted path. Ambiguous tunnel creation and partial DNS publication need the [remote-access recovery procedure](remote-access.md). Failed backups block source updates; source updates do not automatically redeploy applications.
 
 Finish the [installation checks](installation-checks.md), including browser login, file access and a staged restore. Then use [daily operation](operations.md) for maintenance.
+
+The guided **w** flow keeps an unfinished adapter pending, even after a crash. `run` executes the displayed adapter with its normal review/approval; `next` requires that adapter to have completed, or explicit confirmation of a manual procedure. `previous` revisits a task and `back` leaves progress intact. A changed application/profile task list restarts the walkthrough conservatively. Task progress is not native acceptance; use **a** for separate configuration, startup, API and manual evidence. The evidence view also lists outstanding bootstrap/pending files by name without reading or printing their contents.

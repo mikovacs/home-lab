@@ -14,17 +14,12 @@ Open `https://files.DOMAIN` after the storage stack is started. You can browse, 
 
 For the first login:
 
-1. Read the generated `admin` password in the private container logs:
+1. During fresh storage deployment, enter the native recovery owner and hidden password in the installer. Existing native databases are retained without password reset.
+2. Sign in through the browser with those credentials, save them in your password manager, then use **f > cleanup** to verify the owner and remove temporary bootstrap configuration.
+3. Use **o > files** for native OIDC and **f > scopes** for an existing normal user. Grant personal/shared access explicitly; new users receive no source by default.
+4. Check allowed and denied folders, download and optional creation/modification with a harmless test file before remote access. The installer’s scoped policy disables deletion.
 
-   ```sh
-   sudo env HOMELAB_ENV_FILE=/etc/homelab/host.env make logs STACK=storage
-   ```
-
-2. Sign in through the browser and replace the bootstrap password with a unique password of at least 14 characters.
-3. Grant your account access to the personal source and check its scope. The shared source is available to authenticated users.
-4. Check access with a harmless test file in the intended folder before enabling remote access.
-
-Do not set a permanent `adminPassword` in rendered configuration: it can reset the password at startup. See the [upstream password flow](https://filebrowserquantum.com/en/docs/configuration/authentication/password/).
+Follow the detailed [FileBrowser onboarding and cleanup procedure](storage.md#native-filebrowser-onboarding). If the instance predates this bootstrap workflow, keep its current credentials and use native recovery procedures; do not delete its database or regenerate an owner.
 
 The normal sources are `DATA_ROOT/files` and `DATA_ROOT/shared`. The host root, application databases and secrets are not exposed. An optional read-only media source requires the guarded override described in [storage](storage.md). Native local login is the default; [Authentik OIDC](authentication.md) is optional.
 

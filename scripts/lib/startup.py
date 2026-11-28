@@ -96,19 +96,27 @@ def wait_for_files_oidc(c, dry=False):
     issuer = f'https://{host}/application/o/files/'
     if oidc.get('issuerUrl') != issuer:
         raise ValueError('FileBrowser OIDC issuer differs from the rendered local Authentik provider')
+    wait_for_provider(c, 'files', dry=dry)
+
+
+def wait_for_provider(c, slug, dry=False):
+    if slug not in ('files', 'ai'):
+        raise ValueError('Unsupported local OIDC startup provider')
+    host = 'auth.' + c['DOMAIN']
+    issuer = f'https://{host}/application/o/{slug}/'
     value = c.get('STACK_START_TIMEOUT', '600')
     if not value.isdigit() or not 1 <= int(value) <= 3600:
         raise ValueError('STACK_START_TIMEOUT must be 1–3600 seconds')
     if dry:
         print(f'DRY RUN: wait for verified OIDC discovery at {issuer}')
         return
-    print(f'Waiting for local FileBrowser OIDC discovery at {issuer}', flush=True)
+    print(f'Waiting for local {slug} OIDC discovery at {issuer}', flush=True)
     deadline = time.monotonic() + int(value)
     reason = 'not ready'
     while time.monotonic() < deadline:
         try:
             ready, reason = probe_oidc(
-                host, c['LAN_IP'], '/application/o/files/.well-known/openid-configuration',
+                host, c['LAN_IP'], f'/application/o/{slug}/.well-known/openid-configuration',
                 issuer, min(5, max(0.1, deadline - time.monotonic())),
             )
             if ready:
@@ -117,4 +125,4 @@ def wait_for_files_oidc(c, dry=False):
         except (OSError, ValueError, http.client.HTTPException) as exc:
             reason = type(exc).__name__  # Do not log response bodies or credentials.
         time.sleep(min(2, max(0, deadline - time.monotonic())))
-    raise TimeoutError(f'Local FileBrowser OIDC discovery did not become ready: {reason}')
+    raise TimeoutError(f'Local {slug} OIDC discovery did not become ready: {reason}')

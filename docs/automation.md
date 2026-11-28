@@ -17,3 +17,13 @@ Host monitor-webhook.json contains an HTTPS production webhook URL and optional 
 Backups stop n8n writers, dump PostgreSQL and include .n8n state plus the encryption key in Restic. Restore database and key together; see [recovery](disaster-recovery.md). Execution payloads and workflow credentials may be sensitive; do not export live workflow credential data into Git.
 
 Startup waits for n8n's `/healthz/readiness` endpoint. The shipped image provides the JavaScript task runner; Python Code-node execution is not configured. Add a separately reviewed external runner if needed.
+
+## Native owner and first workflow
+
+1. Keep tunnel publication disabled. Open `https://n8n.DOMAIN` through local DNS, complete Authentik/MFA, then use n8n's own first-owner screen. Enter your chosen owner email/name and a unique password saved outside the checkout. If an owner already exists, sign in; do not repeat setup or reset the database.
+2. Decline optional paid upgrades unless separately wanted. This remains the free Community edition. Authentik protects the route; it does not supply a native n8n session.
+3. Sign out of both layers and test fresh native login. Enable native account MFA if available in the pinned UI and store its recovery material offline. Test a denied Authentik user in a separate private session.
+4. Import one repository example into the editor as an **inactive** workflow. Replace its example service URL with the actual internal Docker endpoint and create its credential in n8n's credential editor. Execute it manually with disposable input. Inspect its result without copying credential or execution payloads into Git.
+5. Only after manual execution succeeds, configure the workflow's intended authenticated trigger. Test a missing/incorrect webhook credential is rejected, then test the correct one. Activate a schedule/webhook only after reviewing its target, rate and side effects.
+
+If login loops, distinguish the Authentik page from n8n's native page, verify local HTTPS/DNS and `N8N_PROXY_HOPS`, and inspect readiness without publishing the setup screen. If stored credentials fail after restore, verify the restored PostgreSQL database and original `N8N_ENCRYPTION_KEY` belong together; generating a replacement key cannot decrypt them.

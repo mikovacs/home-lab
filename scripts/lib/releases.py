@@ -5,6 +5,7 @@ import contextlib
 import fcntl
 import getpass
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -144,8 +145,57 @@ def source_manifest(target, state_dir):
 def clean_source(target, repo, state_dir, state):
     need(state.get('schema') == 2 and state.get('repository') == repository_name(repo)
          and state.get('target') == str(target), 'Target is not a recorded asset installation; no files will be overwritten.')
-    need(source_manifest(target, state_dir) == state.get('files'),
-         'Release source contains local changes. Review them; the installer never discards source edits.')
+    if source_manifest(target, state_dir) != state.get('files'):
+        receipt = state_dir / 'radarr-proxy-migration.json'
+        need(receipt.is_file() and not receipt.is_symlink() and receipt.stat().st_mode & 0o077 == 0,
+             'Release source contains local changes. Review them; the installer never discards source edits.')
+        migration = json.loads(receipt.read_text())
+        need(migration == proxy_migration_receipt(state, migration.get('address', '')),
+             'Proxy migration does not match the recorded source release')
+        host = (state_dir / 'host.env').read_text().splitlines()
+        pins = [line.split('=', 1)[1] for line in host if line.startswith('TRAEFIK_PROXY_IP=')]
+        need(pins == [migration['address']], 'Proxy migration requires its retained external host pin')
+        verify_proxy_hotfix(target, state_dir, state, migration['address'])
+
+
+def proxy_migration_receipt(state, address):
+    ip = ipaddress.IPv4Address(address)
+    need(ip.is_private and not (ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast),
+         'Migration requires a private Docker IPv4 address')
+    return {'schema': 1, 'address': str(ip), 'target': state['target'], 'repository': state['repository'],
+            'release': state['release'], 'archive_sha256': state['archive_sha256']}
+
+
+def verify_proxy_hotfix(target, state_dir, state, address, *, manifest=None):
+    """Permit exactly the diagnosed two-line hotfix, never arbitrary local edits."""
+    proxy_migration_receipt(state, address)
+    actual = source_manifest(target, state_dir) if manifest is None else manifest
+    expected = state['files']
+    need(actual.keys() == expected.keys(), 'Unexpected added/missing source files; preserve and review them')
+    changes = {'stacks/infrastructure/compose.yaml': '        ipv4_address: ' + address + '\n',
+               'stacks/media/compose.yaml': '      RADARR__SERVER__TRUSTEDNETWORKS: ' + address + '/32\n'}
+    need({name for name in actual if actual[name] != expected[name]} == set(changes),
+         'Migration accepts only the two reviewed proxy Compose changes')
+    for name, insertion in changes.items():
+        content = (target / name).read_text()
+        need(content.count(insertion) == 1 and actual[name]['mode'] == expected[name]['mode'],
+             'Ambiguous hotfix or changed source permissions')
+        original = content.replace(insertion, '', 1).encode()
+        need(hashlib.sha256(original).hexdigest() == expected[name]['sha256'],
+             'Hotfix does not reduce exactly to the recorded original source')
+
+
+def require_proxy_migration_target(stage):
+    required = {
+        'stacks/infrastructure/proxy-address.yaml': 'ipv4_address: ${TRAEFIK_PROXY_IP:',
+        'stacks/media/proxy-trust.yaml': 'RADARR__SERVER__TRUSTEDNETWORKS: ${TRAEFIK_PROXY_IP:',
+        'scripts/lib/homelab.py': 'require_persistent_trust(c)',
+        'scripts/lib/radarr_proxy.py': 'def require_persistent_trust(c):',
+    }
+    for relative, marker in required.items():
+        path = stage / relative
+        need(path.is_file() and marker in path.read_text(),
+             'Target release lacks managed proxy persistence; migration blocked')
 
 
 def extract_source(archive, destination):
@@ -250,6 +300,8 @@ def install_release(repo, target, state_dir, tag, update=False):
             need(identity['archive_sha256'] == state['archive_sha256'], 'Published release asset changed; refusing a mutable release.')
             return state
         files = source_manifest(stage, state_dir)
+        if target.exists() and source_manifest(target, state_dir) != state['files']:
+            require_proxy_migration_target(stage)
         if target.exists():
             backup_before_update(target, state_dir)
             clean_source(target, repo, state_dir, state)

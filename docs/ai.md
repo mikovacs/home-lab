@@ -1,6 +1,6 @@
 # Optional local AI
 
-AI is absent from deploy-core and deploy-all. Ollama and Open WebUI have no Docker automatic restart and no public API port. After AI onboarding, explicitly enable `homelab-ai.service` in installer step 11 for guarded boot startup after data-mount verification. Ollama storage is on the UUID-verified secondary drive; WebUI database/config is on the primary drive. n8n and Ollama share a dedicated AI bridge; additional trusted apps can join it explicitly. CPU-only inference is the shipped mode. The installer never runs `ollama pull`. Image layers may include model assets. Check the embedding and auxiliary-model download settings before enabling document features.
+AI is absent from deploy-core and deploy-all. Ollama and Open WebUI have no Docker automatic restart and no public API port. After AI onboarding, explicitly enable `homelab-ai.service` in installer step 11 for guarded boot startup after data-mount verification. Ollama storage is on the UUID-verified secondary drive; WebUI database/config is on the primary drive. n8n and Ollama share a dedicated AI bridge; additional trusted apps can join it explicitly. CPU-only inference is the shipped mode. The installer runs `ollama pull` only after explicit model-name/download approval in **i > model**; ordinary deployment and tests never download models. Image layers may include model assets. Check the embedding and auxiliary-model download settings before enabling document features.
 
 ## Resources and models
 
@@ -10,11 +10,15 @@ For a constrained 8 GiB host with roughly 4.4 GiB available after existing appli
 
 Suggested **classes** after inventory: 0.5–1.5B instruct Q4 for constrained systems with several free GiB; 3B Q4 only when more headroom remains; 7–8B models generally need substantially more RAM and patience on an older mini PC. Choose a currently maintained model and review its individual license before a manual `docker compose exec ollama ollama pull <reviewed-model:tag>` from `stacks/ai`. Model tags and performance change; no particular download or token-per-second claim is implied. HDD model loading will be slower; CPU decode speed depends strongly on unknown CPU instruction support.
 
+Use **i > budget** to save a reviewed CPU/memory budget in the external host environment for the next explicit deployment. Use **i > model** for an explicitly tagged model: approve download separately from the installed-model check and harmless inference test. Refusing download still allows testing an already installed model. A successful response is not an assessment of language quality or workload capacity.
+
 ## First administrator login
 
 Open WebUI has signup disabled. Keep the tunnel disabled during first-owner setup. Changing `ENABLE_SIGNUP` alone can be ignored by stored application settings; do not edit the recorded release to bootstrap an owner.
 
-Use the external bootstrap override instead (adapt paths to your host):
+Prefer **i > bootstrap**: it checks that the native user table is empty, collects a hidden owner password, writes a managed 0600 temporary file outside the checkout and recreates only WebUI with the shipped bootstrap override. Existing accounts and conflicting bootstrap files are never replaced. Verify native login, then use **i > cleanup** to remove only the managed credentials and recreate ordinary WebUI. Cleanup can be retried if recreation was interrupted after file removal.
+
+Manual fallback using an external bootstrap override (adapt paths to your host):
 
 1. Copy `stacks/ai/bootstrap.example.yaml` to `/etc/homelab/webui-bootstrap.yaml`, mode 0600.
 2. Create `SECRETS_ROOT/webui-bootstrap.env`, mode 0600, containing `WEBUI_ADMIN_EMAIL` and `WEBUI_ADMIN_PASSWORD` as one unquoted `KEY=value` per line. Choose a unique password of at least 14 characters, without line breaks. The override uses raw env-file parsing to preserve literal `$` and `#` characters.
@@ -26,7 +30,9 @@ Use the external bootstrap override instead (adapt paths to your host):
 
 4. Verify the native administrator login locally. Remove only those two temporary bootstrap files, then run `sudo env HOMELAB_ENV_FILE=/etc/homelab/host.env make deploy-ai` to recreate the ordinary service without bootstrap credentials. Keep signup disabled and confirm the stored UI setting before remote publication.
 
-The [pinned startup code](https://github.com/open-webui/open-webui/blob/v0.13.5/backend/open_webui/main.py) creates this administrator only when no user exists; it does not reset an existing account. Confirm the first login before enabling access for other users. A persistent WEBUI_SECRET_KEY is exported from its protected file by the entrypoint. ForwardAuth gates the UI; native session/user roles still apply. The ordinary service enables persistent OAuth configuration so an administrator can save native OIDC settings in the application database without retaining the bootstrap override. Native OIDC still requires a separately reviewed configuration; see [authentication](authentication.md).
+The [pinned startup code](https://github.com/open-webui/open-webui/blob/v0.13.5/backend/open_webui/main.py) creates this administrator only when no user exists; it does not reset an existing account. Confirm the first login before enabling access for other users. A persistent WEBUI_SECRET_KEY is exported from its protected file by the entrypoint. ForwardAuth gates the UI; native session/user roles still apply. The ordinary service enables persistent OAuth configuration so an administrator can save native OIDC settings in the application database without retaining the bootstrap override. Use **o > ai** to provision the restricted confidential Authentik provider and save its credentials outside source. Then use **i > oidc** with a native administrator bearer token (session-only hidden input). Obtain this token from your own authenticated WebUI session; do not paste it into chat, shell history or logs. The action uses `/api/v1/auths/admin/config/oauth`, preserves unrelated settings and refuses an existing conflicting provider. Its pinned contract is the [native admin API](https://github.com/open-webui/open-webui/blob/v0.13.5/backend/open_webui/routers/auths.py).
+
+Set the default new-user role to **pending** before this action. OAuth signup is limited by the Authentik provider's group bindings, with additional manual approval in WebUI. Automatic email-based account merging and role/group mapping are disabled, and automatic OAuth redirection stays off to retain the separate native recovery owner. Existing owner email collisions are not merged automatically. Complete fresh allowed/denied-user tests and verify persistent settings after recreation; see [authentication](authentication.md).
 
 ## Internal API and documents
 
@@ -37,3 +43,6 @@ RAG: select a small licensed embedding model after measuring RAM/disk, keep docu
 ## Optional acceleration
 
 For hardware acceleration, detect the actual Intel/NVIDIA/AMD device and supported backend first. Do not assume Intel /dev/dri means Ollama support. Follow current upstream requirements for the chosen backend, preserve memory caps and document any device/runtime override with the host configuration. Jellyfin GPU support is independent from Ollama backend support.
+
+
+When `ai-oidc.json` has been activated, controller AI deployment and guarded boot wait for the exact local Authentik AI discovery document with HTTPS certificate and issuer verification. Tunnel/public DNS must not satisfy this local dependency. A missing or mismatched discovery response blocks startup rather than treating an old browser session as readiness.

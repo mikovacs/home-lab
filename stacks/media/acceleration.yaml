@@ -1,6 +1,6 @@
 services:
   jellyfin:
     devices:
-    - ${DRI_PATH:-/dev/dri}:/dev/dri
+    - ${DRI_PATH:?select one verified render node}:${DRI_PATH:?select one verified render node}
     group_add:
     - ${RENDER_GID:?set render group GID}

@@ -94,6 +94,10 @@ class StartupTests(unittest.TestCase):
 
     def test_storage_waits_through_unready_tls_and_oidc_before_start(self):
         self.c['STACK_START_TIMEOUT'] = '10'
+        self.c['APPDATA_ROOT'] = str(self.root / 'appdata')
+        database = Path(self.c['APPDATA_ROOT']) / 'files/database.sqlite'
+        database.parent.mkdir(parents=True)
+        database.write_bytes(b'existing test database')
         self.oidc_settings()
         events = []
         def probe(*args):
@@ -115,6 +119,16 @@ class StartupTests(unittest.TestCase):
             with self.assertRaisesRegex(TimeoutError, 'HTTP 302'):
                 h.deploy(self.c, 'storage')
         self.assertEqual([call.args[2] for call in compose.call_args_list], ['config'])
+
+    def test_ai_oidc_uses_its_own_local_provider_and_blocks_unready_boot(self):
+        self.c['SECRETS_ROOT'] = str(self.root)
+        (self.root / 'ai-oidc.json').write_text('{}')
+        with patch.object(startup, 'probe_oidc', return_value=(False, 'HTTP 503')) as probe, \
+             patch.object(h, 'gates'), patch.object(h, 'compose') as compose:
+            with self.assertRaises(TimeoutError): h.deploy(self.c, 'ai')
+        self.assertEqual([call.args[2] for call in compose.call_args_list], ['config'])
+        self.assertEqual(probe.call_args.args[2], '/application/o/ai/.well-known/openid-configuration')
+        self.assertEqual(probe.call_args.args[3], 'https://auth.lab.test/application/o/ai/')
 
     def test_password_only_filebrowser_and_dry_runs_do_not_probe(self):
         with patch.object(startup, 'probe_oidc') as probe, patch.object(startup.subprocess, 'run') as run:
@@ -167,6 +181,20 @@ class StartupTests(unittest.TestCase):
         self.assertIn('HOMELAB_ENV_FILE=/etc/homelab/host.env', dropin.read_text())
         self.assertNotIn('@', dropin.read_text())
         self.assertEqual(dropin.stat().st_mode & 0o777, 0o644)
+
+    def test_units_refuse_conflicts_before_any_write_and_adopt_exact_legacy(self):
+        target = self.root / 'units'
+        with patch.object(h, 'root_only'), patch.object(h, 'run', return_value='mock.mount'):
+            install_systemd.install_units(self.c, target=target)
+            unit = next(target.glob('homelab-*.service'))
+            managed = unit.read_text()
+            unit.write_text(managed.split('\n', 1)[1])
+            install_systemd.install_units(self.c, target=target)
+            self.assertEqual(unit.read_text(), managed)
+            unit.write_text('[Service]\nExecStart=/operator/custom\n')
+            with patch.object(h, 'atomic') as atomic, self.assertRaisesRegex(h.SafetyError, 'changed legacy unit'):
+                install_systemd.install_units(self.c, target=target)
+            atomic.assert_not_called()
 
     def test_invalid_lan_configuration_never_installs_docker_guard(self):
         for override in ({'LAN_IP': '0.0.0.0'}, {'LAN_INTERFACE': 'SET_ME'},

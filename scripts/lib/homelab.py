@@ -110,6 +110,7 @@ def validate_paths(c, check_config_canonical=True):
     configured_profiles(c)
     require(c.get('JELLYFIN_PUBLIC_ENABLED', 'no') in ('yes', 'no'),
             'JELLYFIN_PUBLIC_ENABLED must be yes or no')
+    require(c.get('JELLYFIN_ACCELERATION', 'no') in ('yes', 'no'), 'JELLYFIN_ACCELERATION must be yes or no')
     names = ('REPO_ROOT','APPDATA_ROOT','SECRETS_ROOT','RUNTIME_ROOT','DATA_ROOT','MEDIA_ROOT')
     paths = [safe_path(c[n]) for n in names]
     cfg = configuration_directory(c, canonical=check_config_canonical)
@@ -187,6 +188,9 @@ def configured_profiles(c):
 
 def compose(c, stack, *args, dry=False, capture=False, stdin_text=None):
     require(stack in STACKS, f'Unknown stack: {stack}')
+    if stack in ('infrastructure', 'media') and args and args[0] in ('up', 'create', 'start', 'restart'):
+        from radarr_proxy import require_persistent_trust
+        require_persistent_trust(c)
     # Preserve the explicit homelab-<stack> project identity from Compose.
     env = dict(os.environ)
     for k in read_env(ROOT / '.env.example'):
@@ -198,6 +202,16 @@ def compose(c, stack, *args, dry=False, capture=False, stdin_text=None):
     env.pop('COMPOSE_PROJECT_NAME', None)
     cmd = ['docker','compose','--project-directory',ROOT/'stacks'/stack,
            '--env-file',env_file(),'-f',ROOT/'stacks'/stack/'compose.yaml']
+    if c.get('TRAEFIK_PROXY_IP'):
+        from radarr_proxy import address
+        address(c['TRAEFIK_PROXY_IP'])
+        override = {'infrastructure': 'proxy-address.yaml', 'media': 'proxy-trust.yaml'}.get(stack)
+        if override:
+            cmd += ['-f', ROOT / 'stacks' / stack / override]
+    if stack == 'media' and c.get('JELLYFIN_ACCELERATION', 'no') == 'yes':
+        require(re.fullmatch(r'/dev/dri/renderD[0-9]+', c.get('DRI_PATH', '')) and c.get('RENDER_GID', '').isdigit(),
+                'Configure the reviewed single render node and group first')
+        cmd += ['-f', ROOT / 'stacks/media/acceleration.yaml']
     return run(cmd + list(args), dry=dry, capture=capture, env=env, input=stdin_text)
 
 
@@ -366,10 +380,14 @@ def render(c):
     files = {'http':{'port':8080,'trustProxyHeaders':True},
              'server':{'cacheDir':'/home/filebrowser/data/tmp','sources':[
                  {'path':'/srv/personal','name':'Personal','config':{'defaultEnabled':False}},
-                 {'path':'/srv/shared','name':'Shared','config':{'defaultEnabled':True}}]},
+                 {'path':'/srv/shared','name':'Shared','config':{'defaultEnabled':False}}]},
              'auth':{'methods':{'password':{'enabled':True,'signup':False,'minLength':14},
                                 'oidc':{'enabled':False}}}}
     oidc=Path(c['SECRETS_ROOT'])/'files-oidc.json'
+    if (Path(c['SECRETS_ROOT'])/'files-bootstrap.json').exists():
+        from files_setup import bootstrap_credentials
+        initial = bootstrap_credentials(c)
+        files['auth']['methods']['password'].update(adminUsername=initial['username'], adminPassword=initial['password'])
     if oidc.exists():
         client=json.loads(oidc.read_text())
         require(client.get('clientId') and client.get('clientSecret'),'Invalid files OIDC credentials')
@@ -402,6 +420,8 @@ def gates(c, stack):
     if stack in ('media','storage','ai','management'):
         if stack=='media':
             check_media(c)
+            from acceleration import validate as validate_acceleration
+            validate_acceleration(c)
         else:
             mounted(c['DATA_ROOT'],c['DATA_UUID'])
     if stack in ('media','storage','automation','management','ai'):
@@ -429,6 +449,11 @@ def deploy(c, stack, dry=False):
     if stack == 'storage':
         from startup import wait_for_files_oidc
         wait_for_files_oidc(c, dry=dry)
+        from files_setup import require_initial_owner
+        require_initial_owner(c)
+    if stack == 'ai' and (Path(c['SECRETS_ROOT']) / 'ai-oidc.json').is_file():
+        from startup import wait_for_provider
+        wait_for_provider(c, 'ai', dry=dry)
     timeout = start_timeout(c)
     # Source directory replacement and remounted storage need fresh bind mounts, even with unchanged YAML.
     compose(c,stack,'up','-d','--force-recreate','--wait','--wait-timeout',timeout,dry=dry)

@@ -31,7 +31,8 @@ class ReleaseTests(unittest.TestCase):
         output = io.BytesIO()
         with tarfile.open(fileobj=output, mode='w:gz') as tar:
             for name in ('install.sh', '.env.example', 'scripts/bootstrap.sh', 'scripts/lib/homelab.py',
-                         'scripts/lib/installer.py', 'scripts/lib/releases.py', 'stacks/media/compose.yaml'):
+                         'scripts/lib/installer.py', 'scripts/lib/releases.py', 'stacks/media/compose.yaml',
+                         'stacks/infrastructure/compose.yaml'):
                 data = version.encode(); member = tarfile.TarInfo('homelab/'+name)
                 member.size = len(data); member.mode = 0o755 if name.endswith('.sh') else 0o644
                 tar.addfile(member, io.BytesIO(data))
@@ -106,7 +107,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse((self.state/'release-pending.json').exists())
 
     def test_update_preserves_host_links_and_old_source_after_backup(self):
-        self.install();host=self.state/'host.env';host.write_text('DOMAIN=keep.test\n')
+        self.install();host=self.state/'host.env';host.write_text('DOMAIN=keep.test\nTRAEFIK_PROXY_IP=172.20.0.3\n')
         link=self.target/'stacks/media/.env';link.symlink_to(host)
         def backup(target,state):
             self.assertEqual((target/'install.sh').read_text(),'one')
@@ -118,7 +119,33 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(link.resolve(),host)
         old=list(self.base.glob('.source-previous-*'));self.assertEqual(len(old),1)
         self.assertEqual((old[0]/'install.sh').read_text(),'one')
-        self.assertEqual(host.read_text(),'DOMAIN=keep.test\n')
+        self.assertEqual(host.read_text(),'DOMAIN=keep.test\nTRAEFIK_PROXY_IP=172.20.0.3\n')
+
+    def test_hotfix_update_retains_working_source_until_compatible_release_switch(self):
+        state = self.install()
+        host = self.state / 'host.env'; host.write_text('TRAEFIK_PROXY_IP=172.18.0.3\n')
+        for stack, insertion in (('infrastructure', '        ipv4_address: 172.18.0.3\n'),
+                                  ('media', '      RADARR__SERVER__TRUSTEDNETWORKS: 172.18.0.3/32\n')):
+            path = self.target / 'stacks' / stack / 'compose.yaml'
+            path.write_text(path.read_text() + insertion)
+            (path.parent / '.env').symlink_to(host)
+        r.write_json(self.state / 'radarr-proxy-migration.json', r.proxy_migration_receipt(state, '172.18.0.3'))
+        with patch.object(r, 'backup_before_update') as backup:
+            with self.assertRaises(r.InstallError): self.install('two', 'v1.1.0', True)
+            backup.assert_not_called()
+        def extra(tar):
+            for name in ('stacks/infrastructure/proxy-address.yaml', 'stacks/media/proxy-trust.yaml', 'scripts/lib/radarr_proxy.py'):
+                data = (ROOT / name).read_bytes(); member = tarfile.TarInfo('homelab/' + name)
+                member.size = len(data); member.mode = 0o644; tar.addfile(member, io.BytesIO(data))
+        metadata, download = self.server(self.archive('require_persistent_trust(c)', extra))
+        def backup(target, state_dir):
+            self.assertIn('ipv4_address: 172.18.0.3', (target / 'stacks/infrastructure/compose.yaml').read_text())
+        with metadata, download, patch.object(r, 'confirm', return_value=True), patch.object(r, 'backup_before_update', side_effect=backup):
+            result = r.install_release('example/lab', self.target, self.state, 'v1.1.0', True)
+        r.clean_source(self.target, 'example/lab', self.state, result)
+        self.assertEqual(host.read_text(), 'TRAEFIK_PROXY_IP=172.18.0.3\n')
+        old = next(self.base.glob('.source-previous-*'))
+        self.assertIn('ipv4_address: 172.18.0.3', (old / 'stacks/infrastructure/compose.yaml').read_text())
 
     def test_interrupted_directory_switch_preserves_previous_source_and_blocks_resume(self):
         self.install()

@@ -14,6 +14,8 @@ import subprocess
 import sys
 
 import homelab as h
+import installer_ui
+import onboarding
 from installer_api import (APIError, JsonAPI, AdGuardAPI, adguard, authentik, cloudflare, create_local_tunnel,
                            ensure_dns, validate_tunnel_credentials,
                            verify_local_tunnel, wait_for_identity, zone_for_domain)
@@ -23,6 +25,21 @@ REMOTE = {'auth': 'identity', 'home': 'management', 'files': 'storage', 'radarr'
           'ai': 'ai', 'status': 'monitoring', 'hooks': 'automation'}
 APP_STACKS = ('media', 'storage', 'monitoring', 'management', 'automation', 'ai')
 
+
+STAGES = [
+    ('settings', 'Host settings and external configuration', 'settings'),
+    ('bootstrap', 'Install Debian/Docker prerequisites', 'bootstrap'),
+    ('storage', 'Verify/mount storage and choose media IDs', 'storage'),
+    ('setup', 'Prepare fresh users, folders, keys and networks', 'setup'),
+    ('credentials', 'Configure Cloudflare DNS and initial admin credentials', 'credentials'),
+    ('foundation', 'Validate and start infrastructure + identity', 'foundation'),
+    ('identity', 'Provision SSO policies and finish MFA/DNS locally', 'identity'),
+    ('applications', 'Choose/start applications and guide native setup', 'applications'),
+    ('tunnel-credentials', 'Create/import a LOCALLY managed Cloudflare Tunnel', 'tunnel_credentials'),
+    ('remote', 'Choose local ingress allowlist and publish exact DNS names', 'remote'),
+    ('operations', 'Backup, timers, boot services and firewall', 'operations'),
+    ('update', 'Check/review a stable GitHub release update', 'update'),
+]
 
 class Back(Exception):
     pass
@@ -135,12 +152,18 @@ class Wizard:
         self.directory = state_dir
         self.file = state_dir / 'wizard.json'
         self.environment = state_dir / 'host.env'
+        h.require(not self.file.is_symlink(), 'Wizard state cannot be a symlink')
         self.state = json.loads(self.file.read_text()) if self.file.exists() else {'completed': [], 'selected': []}
         os.environ['HOMELAB_ENV_FILE'] = str(self.environment)
 
     def mark(self, step):
+        self.last_completion = step
         self.state['completed'] = sorted(set(self.state.get('completed', []) + [step]))
         h.atomic(self.file, json.dumps(self.state, indent=2) + '\n', 0o600)
+
+    def invalidate(self, *apps):
+        for app in apps: onboarding.record(self.state, app, 'configured', False)
+        self.save()
 
     def c(self):
         return h.config()
@@ -182,7 +205,7 @@ class Wizard:
                 h.require(ipaddress.ip_address(c['LAN_IP']) in ipaddress.ip_network(c['LAN_CIDR']), 'Server IP must belong to LAN CIDR')
                 break
             except ValueError: print('Use an IPv4 network CIDR, such as 192.168.1.0/24.')
-        c['ADMIN_CIDRS'] = prompt('Private administration source CIDRs', c['LAN_CIDR'] + ',100.64.0.0/10')
+        c['ADMIN_CIDRS'] = prompt('Private administration source CIDRs', c['LAN_CIDR'])
         ranges = [ipaddress.ip_network(x) for x in c['ADMIN_CIDRS'].split(',')]
         h.require(all(x.prefixlen > 0 for x in ranges), 'Default-route administration allowlists are forbidden')
         c['ACME_EMAIL'] = prompt('Certificate contact email', '' if c['ACME_EMAIL'] == 'admin@example.com' else c['ACME_EMAIL'],
@@ -350,22 +373,654 @@ class Wizard:
             save_environment(self.environment, c)
             self.controller('render')
             h.compose(c, 'infrastructure', '--profile', 'tunnel', 'stop', 'cloudflared')
+        self.state['selected'] = sorted(set(self.state.get('selected', []) + names))
+        for app in onboarding.selected(names, profiles):
+            onboarding.record(self.state, app, 'started', False)
         self.state['native_stacks'] = sorted(set(self.state.get('native_stacks', [])) - set(names))
-        self.state['completed'] = [x for x in self.state['completed'] if x != 'native-accounts']
+        self.state['completed'] = [x for x in self.state['completed'] if x not in ('native-accounts', 'applications')]
+        self.state.pop('flow', None)
         self.mark('applications-changing')
         for name in names:
+            if name == 'storage':
+                self.files_bootstrap()
+                self.controller('render')
             self.controller('deploy', '--stack', name)
-            self.state['selected'] = sorted(set(self.state.get('selected', []) + [name]))
-            self.mark('applications')
+            for app in onboarding.selected([name], profiles):
+                onboarding.record(self.state, app, 'started')
+            self.save()
+        self.mark('applications')
         print('\nLocal application setup checklist:')
-        print('Jellyfin: create the native owner at http://LAN_IP:8096; add read-only /data/media/movies and /data/media/tv libraries. No redownload or reorganization.')
+        print('Jellyfin: use j for native owner, existing libraries, viewer policy and LAN/proxy configuration; test playback through the local HTTPS route.')
         print('*arr/qBittorrent: native login/API keys, movies/tv categories, one /data parent and hardlinks; no automatic destructive cleanup.')
         print('File manager, Kuma, Beszel and n8n: complete native owner setup and choose permissions/notification credentials.')
-        print('AI (if selected): create the WebUI owner with the external bootstrap override in docs/ai.md; signup stays disabled. No Ollama model is pulled by the installer.')
+        print('AI (if selected): use i for owner bootstrap/cleanup, persistent OIDC and explicitly approved model download/test; signup stays disabled.')
         print('These service-specific/browser/device steps are not claimed as completed by container startup.')
-        if yes('Have you completed and tested the selected applications\' native accounts and settings?'):
-            self.state['native_stacks'] = sorted(set(self.state.get('native_stacks', []) + names))
-            self.mark('native-accounts')
+        print('Use menu a to record configuration, native API checks and manual acceptance per application.')
+
+    def tailscale_setup(self):
+        import tailscale_setup
+        self.require_step('identity')
+        c = self.c()
+        print('Install/enroll Tailscale manually first. Tailnet route approval, grants and split DNS remain manual.')
+        devices = prompt('Administrator Tailscale device /32 CIDRs, comma separated').replace(' ', '').split(',')
+        reviewed = tailscale_setup.plan(c, devices)
+        print('Advertise only:', reviewed.route, '| Source NAT: disabled | Accept tailnet DNS on server: disabled')
+        print('ADMIN_CIDRS:', c['ADMIN_CIDRS'], '->', reviewed.admins)
+        print('Persistent IPv4 forwarding will be enabled. Keep a LAN recovery session open.')
+        if not yes('Apply these host settings and replace ADMIN_CIDRS with exactly the displayed LAN/device list?'): return
+        c['ADMIN_CIDRS'] = tailscale_setup.apply(c, devices, reviewed)
+        save_environment(self.environment, c)
+        self.controller('render')
+        self.mark('tailscale-host-configured')
+        print('Apply the reviewed firewall in step 11, approve the /32 route and restricted grants/DNS in Tailscale, then test from another network.')
+
+    def monitoring_setup(self, action=None):
+        import kuma_setup
+        c = self.c()
+        h.require('monitoring' in self.state.get('selected', []), 'Select/adopt monitoring first')
+        action = action or prompt('Kuma action: bootstrap, monitors, health or resend', 'health', lambda x: x in ('bootstrap', 'monitors', 'health', 'resend'))
+        if action == 'bootstrap':
+            print('Complete the native database selection first if Kuma shows it; existing owners are never reset.')
+            username = prompt('Native Kuma owner username')
+            password = new_password('Native Kuma owner password (same credentials for resume)')
+            if yes('Create only a first owner explicitly requested by the native setup state, or verify the existing owner?'):
+                self.invalidate('uptime-kuma')
+                kuma_setup.API(c, username, password, bootstrap=True).snapshot()
+                self.mark('kuma-owner-verified')
+            return
+        username = prompt('Existing Kuma native username')
+        password = secret('Kuma password (session only)')
+        otp = secret('Current Kuma MFA code') if yes('Is native Kuma MFA enabled?') else ''
+        api = kuma_setup.API(c, username, password, otp)
+        if action == 'health':
+            catalog = kuma_setup.health_catalog(c, self.state.get('selected', []))
+            for name, item in catalog.items(): print(name, item.get('url') or item['hostname'], item['type'])
+            names = prompt('Health checks to create/reuse, comma separated', ','.join(catalog)).replace(' ', '').split(',')
+            reviewed = kuma_setup.health_plan(api, catalog, names)
+            print('Create:', [x['name'] for x in reviewed.missing], 'Reuse IDs:', reviewed.ids)
+            if yes('Reconcile these internal HTTP/DNS and validated HTTPS certificate monitors?'):
+                if reviewed.missing: self.invalidate('uptime-kuma')
+                print('Monitor IDs:', kuma_setup.health_apply(api, catalog, names, reviewed))
+                self.mark('kuma-health-configured')
+                print('Readback proves configuration only. Observe heartbeats, certificate warnings and controlled failure/recovery.')
+            return
+        if action == 'monitors':
+            print('Available internal TCP checks:', ', '.join(kuma_setup.PORTS))
+            print('TCP availability does not prove native login, API correctness or application readiness.')
+            names = prompt('Installed services to monitor, comma separated').replace(' ', '').split(',')
+            reviewed = kuma_setup.plan(api, names)
+            print('Create:', ', '.join(x['name'] for x in reviewed.missing) or '(none)', '| Reuse IDs:', reviewed.ids)
+            if yes('Create only the reviewed missing monitors and verify their saved configuration?'):
+                if reviewed.missing: self.invalidate('uptime-kuma')
+                print('Monitor IDs:', kuma_setup.apply(api, names, reviewed)); self.mark('kuma-monitors-configured')
+        else:
+            inventory = api.snapshot()
+            for row in inventory['monitors'].values(): print(row['id'], row['name'])
+            selected = prompt('Monitor IDs that should receive this notification, comma separated',
+                              validate=lambda x: bool(re.fullmatch(r'[0-9]+(?:,[0-9]+)*', x)))
+            ids = list(dict.fromkeys(map(int, selected.split(','))))
+            sender = prompt('Resend-verified sender email')
+            recipient = prompt('Explicit notification recipient email')
+            desired = kuma_setup.resend(sender, recipient, secret('Resend sending API key (stored in Kuma only)'))
+            reviewed = kuma_setup.notification_plan(api, desired, ids)
+            print('Test email:', sender, '->', recipient, '| Selected monitor IDs:', ids)
+            if yes('Is the sender verified in Resend, and do you approve sending a test email and assigning only these monitors?'):
+                self.invalidate('uptime-kuma')
+                kuma_setup.notification_apply(api, desired, ids, reviewed)
+                self.mark('kuma-notification-tested')
+                print('Provider accepted the test. Verify inbox delivery and a selected monitor failure/recovery separately.')
+
+    def host_agent(self):
+        import beszel_agent
+        c = self.c()
+        h.require('monitoring' in self.state.get('selected', []), 'Select/adopt monitoring first')
+        print('Download the official Beszel', beszel_agent.version(), 'Linux agent archive and its release checksum for this architecture.')
+        archive = prompt('Absolute path to the reviewed local agent tar.gz')
+        checksum = prompt('Official release SHA256 for that archive')
+        beszel_agent.archive_binary(archive, checksum)
+        key = secret('Hub-generated SSH public key (session input)')
+        token = secret('Hub-generated agent token')
+        print('Install a dedicated non-login agent, private files and socket-only systemd unit. Docker monitoring stays disabled.')
+        if not yes('Install these reviewed host-agent files without starting or restarting services?'): return
+        self.invalidate('beszel')
+        beszel_agent.install(c, archive, checksum, key, token)
+        self.mark('beszel-agent-installed')
+        if yes('Enable/start the agent now and inspect its systemd status?'):
+            h.run(['systemctl', 'enable', '--now', 'homelab-beszel-agent.service'])
+            h.run(['systemctl', 'is-active', 'homelab-beszel-agent.service'])
+            print('Add/verify the hub system using /beszel_socket/agent/beszel.sock. Check actual host metrics and repeat after reboot.')
+
+    def ai_setup(self, action=None):
+        import ai_setup
+        c = self.c()
+        h.require('ai' in self.state.get('selected', []), 'AI must be explicitly selected/adopted first')
+        action = action or prompt('AI action: budget, bootstrap, cleanup, oidc, model', validate=lambda x: x in ('budget', 'bootstrap', 'cleanup', 'oidc', 'model'))
+        if action == 'budget':
+            memory = prompt('Ollama memory limit in MiB', '2048', lambda x: x.isdigit() and 512 <= int(x) <= 65536)
+            webui = prompt('WebUI memory limit in MiB', '1024', lambda x: x.isdigit() and 512 <= int(x) <= 16384)
+            cpus = prompt('Ollama CPU limit', '1', lambda x: bool(re.fullmatch(r'[1-9][0-9]?(?:\.[0-9])?', x)))
+            if yes('Save this resource budget for the next explicit AI deployment?'):
+                c.update(AI_MEMORY=memory + 'm', WEBUI_MEMORY=webui + 'm', AI_CPUS=cpus)
+                save_environment(self.environment, c)
+            return
+        if action == 'oidc':
+            import native_oidc
+            import webui_setup
+            h.gates(c, 'ai')
+            path = Path(c['SECRETS_ROOT']) / 'ai-oidc.json'
+            h.require(path.is_file(), 'Provision the restricted native AI provider with o first')
+            client = native_oidc.credentials(path)
+            api = webui_setup.API(c, secret('Existing WebUI administrator bearer token (session only)'))
+            reviewed = webui_setup.plan(api, c['DOMAIN'], client)
+            print('Enable persistent native OIDC; retain password recovery, forbid email account merging and keep new users pending.')
+            if yes('Apply the reviewed native OAuth settings and verify readback?'):
+                self.invalidate('open-webui')
+                webui_setup.apply(api, c['DOMAIN'], client, reviewed)
+                self.mark('webui-oidc-configured')
+                print('Test fresh allowed/denied logins. Approve each pending account manually; keep the native owner separate.')
+            return
+        if action == 'bootstrap':
+            email = prompt('First WebUI owner email')
+            password = new_password('First WebUI owner password')
+            if yes('Bootstrap only an empty WebUI and recreate its service locally?'):
+                self.invalidate('open-webui')
+                ai_setup.bootstrap(c, email, password)
+                self.mark('webui-bootstrap-started')
+                print('Verify native login before cleanup. Temporary credentials remain protected outside source.')
+        elif action == 'cleanup':
+            if yes('Have you verified native owner login? Remove managed temporary credentials and recreate WebUI?'):
+                self.invalidate('open-webui')
+                ai_setup.cleanup(c); self.mark('webui-bootstrap-removed')
+        else:
+            name = prompt('Reviewed model name with explicit tag')
+            print('Review the model license, download size and host headroom first. Model data stays on the verified data mount.')
+            download = yes('Explicitly approve downloading this model (no tests download automatically)?')
+            if yes('Run the installed-model check and harmless inference test now?'):
+                ai_setup.model(c, name, download=download); self.mark('ai-model-tested')
+
+    def native_identity(self, app=None):
+        import native_oidc
+        self.require_step('identity')
+        c = self.c()
+        app = app or prompt('Native OIDC application: files, radarr, ai', validate=lambda x: x in native_oidc.APPS)
+        api = JsonAPI('http://127.0.0.1:9000/api/v3', secret('Authentik administrator API token (session only)'))
+        for row in api.listing('/crypto/certificatekeypairs/'):
+            print('Signing key:', row['pk'], row.get('name', ''))
+        signing_key = prompt('Existing signing key ID')
+        email = prompt('Exact active Radarr user email') if app == 'radarr' else ''
+        reviewed = native_oidc.plan(api, c['DOMAIN'], app, signing_key, email)
+        print('Native application:', reviewed.slug)
+        for uri in reviewed.desired['redirect_uris']: print(uri['redirect_uri_type'] + ':', uri['url'])
+        print('Allowed principal IDs:', reviewed.principals)
+        path = Path(c['SECRETS_ROOT']) / (app + '-oidc.json')
+        source = path if path.exists() else path.with_name(path.name + '.pending')
+        if reviewed.provider and not source.exists():
+            client = {'clientId': reviewed.provider['client_id'],
+                      'clientSecret': secret('Existing native provider client secret (retained; never rotated)')}
+        else:
+            client = native_oidc.credentials(source)
+        if not yes('Create/reuse this confidential provider and restricted bindings, keeping ForwardAuth unchanged?'): return
+        target = {'files': 'files', 'radarr': 'radarr', 'ai': 'open-webui'}[app]
+        onboarding.record(self.state, target, 'configured', False); self.save()
+        issuer = native_oidc.apply(api, c['DOMAIN'], app, signing_key, email, reviewed, path, client)
+        print('Protected native credentials saved. Issuer:', issuer)
+        if app == 'files':
+            self.controller('render')
+            print('Redeploy storage to load native OIDC, then test recovery login and actual folder permissions.')
+        elif app == 'radarr':
+            print('Native Radarr settings can now be reviewed; r must already have pinned/recreated the actual proxy.')
+            if yes('Review native Radarr OIDC activation now?'):
+                import radarr_oidc
+                import radarr_proxy
+                from media_setup import LocalAPI
+                observed = radarr_proxy.inspect(c)
+                h.require(observed['address'] == c.get('TRAEFIK_PROXY_IP'), 'Actual proxy differs from the recorded address')
+                native = LocalAPI(c, 'radarr')
+                activation = radarr_oidc.plan(native, c, client, email)
+                print('Native fields to change:', ', '.join(activation.changes) or '(none)')
+                print('Authority:', activation.after['oidcAuthority'], 'allowed user:', email)
+                if yes('Verify TLS discovery, preserve a protected recovery snapshot and apply required native OIDC?'):
+                    radarr_oidc.apply(native, c, client, email, activation)
+                    self.mark('radarr-native-settings')
+                    print('Recreate Radarr with the managed controller, then test fresh local/tunnel login and logout. Browser acceptance remains pending.')
+        else:
+            print('Enter the protected client settings into the native application as documented; keep recovery access.')
+        print('Fresh login/logout and denied-user checks are still required. No application was restarted.')
+        self.mark(app + '-native-provider')
+
+    def files_bootstrap(self):
+        import files_setup
+        c = self.c()
+        if files_setup.bootstrap_credentials(c):
+            print('Retaining protected FileBrowser bootstrap credentials for resume.')
+            return
+        if (Path(c['APPDATA_ROOT']) / 'files/database.sqlite').exists(): return
+        print('Fresh FileBrowser: supply a recovery owner before first startup to avoid a password generated in container logs.')
+        name = prompt('FileBrowser native recovery owner name', 'admin')
+        password = new_password('FileBrowser native recovery password')
+        if not yes('Store protected initial credentials and use them only for first native owner creation?'): raise Back()
+        files_setup.prepare_bootstrap(c, name, password)
+
+    def files_setup(self, action=None):
+        import files_setup
+        c = self.c()
+        h.require('storage' in self.state.get('selected', []), 'Select/adopt storage first')
+        h.mounted(c['DATA_ROOT'], c['DATA_UUID'])
+        action = action or prompt('FileBrowser: scopes or cleanup', 'scopes', lambda x: x in ('scopes', 'cleanup'))
+        if action == 'cleanup':
+            api = files_setup.FilesAPI(c)
+            files_setup.verify_bootstrap(c, api)
+            if yes('Native owner verified. Remove temporary bootstrap credentials, render and recreate storage? Keep the password in your password manager.'):
+                self.invalidate('files')
+                pending = files_setup.bootstrap_path(c)
+                verified = pending.with_suffix('.verified')
+                if pending.exists(): pending.rename(verified)
+                self.controller('render')
+                self.controller('deploy', '--stack', 'storage')
+                verified.unlink()
+                self.mark('files-bootstrap-cleaned')
+            return
+        username = prompt('Existing non-admin FileBrowser username (sign in with OIDC first if needed)')
+        source = prompt('Only source to grant: Personal or Shared', validate=lambda x: x in files_setup.SOURCES)
+        scope = prompt('Existing source-relative folder, starting with /')
+        files_setup.scope_path(c, source, scope)
+        writable = yes('Allow creation and modification within that folder? Deletion stays disabled.')
+        api = files_setup.FilesAPI(c)
+        try:
+            owner = prompt('Native recovery administrator username')
+            password = secret('Native administrator password')
+            otp = secret('Current native TOTP code') if yes('Is native TOTP enabled on this administrator?') else ''
+            api.login(owner, password, otp)
+            reviewed = files_setup.plan(api, c, username, source, scope, writable)
+            print('Current source grants:', json.dumps(reviewed.before))
+            print('Replacement grants for this account only:', json.dumps(reviewed.after))
+            if yes('Replace this account’s source grants with the reviewed scope? No filesystem permissions change.'):
+                self.invalidate('files')
+                files_setup.apply(api, reviewed)
+                self.mark('files-scopes-configured')
+        finally:
+            api.logout()
+        print('Use a fresh target-user session to test the allowed folder and a known existing denied folder; test writes with a disposable file. Record manual evidence only after these checks.')
+
+    def jellyfin_setup(self, action=None):
+        import jellyfin_setup
+        import media_setup
+        c = self.c()
+        h.require('media' in self.state.get('selected', []), 'Select/adopt media first')
+        h.check_media(c)
+        action = action or prompt('Jellyfin: bootstrap, libraries, network, viewer, new-viewer',
+                        validate=lambda x: x in ('bootstrap', 'libraries', 'network', 'viewer', 'new-viewer'))
+        anonymous = media_setup.LocalAPI(c, 'jellyfin', anonymous=True)
+        if action == 'bootstrap':
+            name = prompt('Native owner name')
+            password = new_password('Native owner password (same password when resuming)')
+            if yes('Initialize only an unconfigured owner or verify/resume this existing owner, without resetting credentials?'):
+                self.invalidate('jellyfin')
+                jellyfin_setup.bootstrap(anonymous, name, password)
+                self.mark('jellyfin-owner-verified')
+            return
+        api = media_setup.LocalAPI(c, 'jellyfin', secret('Jellyfin administrator API key (session only)'))
+        if action == 'libraries':
+            reviewed = jellyfin_setup.library_plan(api)
+            print('Missing native libraries:', reviewed.missing)
+            print('Initial metadata downloads, realtime monitoring and expensive extraction are disabled; media stays read-only.')
+            if yes('Register these exact existing roots without requesting a library scan?'):
+                if reviewed.missing: self.invalidate('jellyfin')
+                jellyfin_setup.library_apply(api, reviewed); self.mark('jellyfin-libraries-configured')
+        elif action == 'network':
+            import radarr_proxy
+            h.require(c.get('TRAEFIK_PROXY_IP'), 'Use r to review and persist the single proxy address first')
+            h.require(radarr_proxy.inspect_proxy(c) == c['TRAEFIK_PROXY_IP'], 'Running proxy address differs from the recorded address')
+            reviewed = jellyfin_setup.network_plan(api, c)
+            print('Reviewed LAN/proxy changes:', reviewed.changes)
+            if yes('Apply only these network fields, preserving remote-access and other native settings?'):
+                if reviewed.changes: self.invalidate('jellyfin')
+                jellyfin_setup.network_apply(api, c, reviewed); self.mark('jellyfin-network-configured')
+                print('Recreate Jellyfin explicitly if requested by its dashboard; test LAN and external playback classification.')
+        else:
+            for folder in api.request('GET', '/Library/VirtualFolders'): print(folder['ItemId'], folder['Name'], folder['Locations'])
+            name = prompt('Exact native viewer name')
+            libraries = [x.strip() for x in prompt('Allowed library IDs, comma separated').split(',') if x.strip()]
+            remote = yes('Allow this viewer remote playback? This does not publish a server route')
+            if action == 'viewer':
+                reviewed = jellyfin_setup.viewer_plan(api, name, libraries, remote)
+                print('Restrict viewer', reviewed.name, 'to library IDs', libraries, '| remote playback:', remote)
+                if yes('Apply the reviewed non-admin policy, disabling deletion, downloads, sharing and other-user controls?'):
+                    self.invalidate('jellyfin'); jellyfin_setup.viewer_apply(api, reviewed)
+            else:
+                password = new_password('New viewer final password (same password when resuming)')
+                if yes('Create/resume this managed viewer with only the selected libraries and no deletion/admin rights?'):
+                    self.invalidate('jellyfin')
+                    jellyfin_setup.create_viewer(api, anonymous, c, name, password, libraries, remote)
+            print('Verify native viewer login, visible/denied libraries and actual TV/tablet playback before acceptance.')
+
+    def native_configuration(self, app=None):
+        import app_configuration
+        import media_setup
+        c = self.c()
+        app = app or prompt('Native setup: bazarr, subtitles, jellyfin or acceleration', validate=lambda x: x in ('bazarr', 'subtitles', 'jellyfin', 'acceleration'))
+        if app == 'subtitles':
+            h.require('media' in self.state.get('selected', []) and 'bazarr' in c.get('COMPOSE_PROFILES', '').split(','),
+                      'Select media and the persistent Bazarr profile first')
+            h.check_media(c)
+            api = media_setup.LocalAPI(c, 'bazarr', secret('Bazarr API key (session only)'))
+            kind = prompt('Assign profiles to movies or series', validate=lambda x: x in ('movies', 'series'))
+            for row in api.request('GET', '/system/languages/profiles'): print(row['profileId'], row['name'])
+            profile = int(prompt('Reviewed language profile ID', validate=lambda x: x.isdigit() and int(x) > 0))
+            ids = [int(x) for x in prompt('Exact native IDs, comma separated', validate=lambda x: bool(re.fullmatch(r'[0-9]+(?:,[0-9]+)*', x))).split(',')]
+            reviewed = app_configuration.subtitle_plan(api, kind, ids, profile)
+            for row in reviewed.rows: print(row)
+            print('No immediate search is requested. Existing Bazarr schedules can download subtitles for newly assigned titles.')
+            if yes('Approve profile assignment only for these exact titles and the resulting scheduled subtitle eligibility?'):
+                self.invalidate('bazarr')
+                app_configuration.subtitle_apply(api, ids, reviewed)
+                self.mark('bazarr-assignments-verified')
+            return
+        h.require('media' in self.state.get('selected', []), 'Select/adopt media first')
+        h.require(app != 'bazarr' or 'bazarr' in h.configured_profiles(c), 'Enable the persistent bazarr profile first')
+        h.check_media(c)
+        if app == 'acceleration':
+            import acceleration
+            node = prompt('Single detected DRM render node', '/dev/dri/renderD128')
+            observed, capabilities = acceleration.probe(node)
+            print('Detected:', observed)
+            print(capabilities)
+            if yes('Save this verified device for persistent controller/systemd media deployment?'):
+                c.update(JELLYFIN_ACCELERATION='yes', DRI_PATH=observed['path'], RENDER_GID=observed['gid'],
+                         JELLYFIN_DRI_DEVICE=observed['device'])
+                save_environment(self.environment, c)
+                onboarding.record(self.state, 'jellyfin', 'configured', False); self.save()
+                print('Recreate media explicitly, configure supported Jellyfin codecs, then verify a real transcode and reboot.')
+            return
+        api = media_setup.LocalAPI(c, app, secret('Existing ' + app + ' administrator API key (session only)'))
+        if app == 'bazarr':
+            arrs = {name: media_setup.LocalAPI(c, name) for name in ('radarr', 'sonarr')}
+            reviewed = app_configuration.bazarr_plan(api, arrs)
+            print('Configure internal Radarr/Sonarr connections; enable Hungarian/English and add a preserved-profile-safe language preset.')
+            print('Existing schedules may activate when integration is enabled. The new profile is not assigned to existing media.')
+            print('Changed fields:', ', '.join(reviewed.changes) or '(none)')
+            if not yes('Test both routes from Bazarr, apply the reviewed settings and verify readback?'): return
+            onboarding.record(self.state, app, 'configured', False); self.save()
+            app_configuration.bazarr_apply(api, arrs, reviewed)
+            print('Choose/test subtitle providers in Bazarr, then assign the profile to explicitly reviewed titles.')
+        else:
+            mbps = int(prompt('Remote limit in Mbps PER STREAM (not total bandwidth)', c.get('JELLYFIN_REMOTE_MBPS', '10'),
+                              lambda x: x.isdigit() and 1 <= int(x) <= 200))
+            reviewed = app_configuration.jellyfin_plan(api, mbps)
+            print('Global remote per-stream limit:', reviewed.before['RemoteClientBitrateLimit'], '->', mbps * 1_000_000, 'bits/s')
+            print('Users with retained native bitrate overrides:', ', '.join(x['name'] for x in reviewed.overrides) or '(none)')
+            if not yes('Apply this setting while preserving all user policies and other server settings?'): return
+            onboarding.record(self.state, app, 'configured', False); self.save()
+            app_configuration.jellyfin_apply(api, mbps, reviewed)
+            c['JELLYFIN_REMOTE_MBPS'] = str(mbps); save_environment(self.environment, c)
+            print('Verified configuration. Test external playback and LAN/proxy classification; this does not prove transcoding performance.')
+        self.mark(app + '-settings-applied')
+
+    def verify_restore(self):
+        import restore_verify
+        c = self.c()
+        target = prompt('Existing staged restore directory below ' + c['RUNTIME_ROOT'] + '/restore')
+        root = restore_verify.staged(c, target)
+        count = restore_verify.sqlite_check(root)
+        if count:
+            self.mark('restore-sqlite-checked')
+        for database in ('authentik', 'n8n'):
+            if yes('Import the staged ' + database + ' dump into a disposable, network-isolated database (1 GiB RAM budget)?'):
+                restore_verify.postgres_check(c, root, database)
+                self.mark('restore-' + database + '-import-checked')
+        print('Database checks do not verify native login or saved-secret decryption. Complete application recovery acceptance separately.')
+
+    def library_import(self):
+        import library_import
+        import media_setup
+        c = self.c()
+        h.require('media' in self.state.get('selected', []), 'Select/adopt media first')
+        h.check_media(c)
+        mode = prompt('Import mode: single or manifest', 'single', lambda x: x in ('single', 'manifest'))
+        if mode == 'manifest':
+            path = Path(prompt('Absolute reviewed JSON manifest path outside the checkout'))
+            h.require(path.is_absolute() and path.resolve() == path and path.is_file() and path.stat().st_size <= 1048576
+                      and not path.is_relative_to(h.ROOT), 'Use a canonical external manifest up to 1 MiB')
+            entries = json.loads(path.read_text())
+            clients = {app: media_setup.LocalAPI(c, app) for app in ('radarr', 'sonarr')}
+            reviewed = library_import.batch_plan(c, clients, entries)
+            for row in reviewed: print('Register' if row.create else 'Reuse', row.app, row.title, row.year, row.external_id, row.path)
+            if yes('Approve every displayed folder/title mapping, unmonitored with no search/move/delete?'):
+                self.invalidate('radarr', 'sonarr')
+                library_import.batch_apply(c, clients, entries, reviewed)
+                self.mark('library-manifest-registered')
+            return
+        app = prompt('Existing library: radarr or sonarr', validate=lambda x: x in ('radarr', 'sonarr'))
+        api = media_setup.LocalAPI(c, app)
+        for profile in api.request('GET', '/qualityprofile'): print(profile['id'], profile['name'])
+        profile = int(prompt('Existing quality-profile ID', validate=lambda x: x.isdigit() and int(x) > 0))
+        path = prompt('Exact existing container title directory below ' + media_setup.ROOTS[app])
+        metadata = 'TMDB movie' if app == 'radarr' else 'TVDB series'
+        external_id = int(prompt(metadata + ' ID independently matched to this folder', validate=lambda x: x.isdigit() and int(x) > 0))
+        reviewed = library_import.plan(c, api, app, path, external_id, profile)
+        print('Register' if reviewed.create else 'Reuse', reviewed.title, reviewed.year, '|', metadata, reviewed.external_id, '|', reviewed.path)
+        print('Unmonitored, no missing/upgrade search, no rename/move/delete. Native metadata refresh and file scanning may run.')
+        if yes('Have you checked title/year/edition or season mapping and approved this exact existing folder?'):
+            if reviewed.create: self.invalidate(app)
+            library_import.apply(c, api, reviewed)
+            print('Registration verified. Inspect the native file/episode mapping; confirm existing inode/link counts and no download queue activity.')
+
+    def media_setup(self, mode=None):
+        self.require_step('applications')
+        h.require('media' in self.state.get('selected', []), 'Select and start media first')
+        import media_setup
+        c = self.c()
+        h.check_media(c)
+        import media_integrations
+        mode = mode or prompt('Media action: preferences, paths, connections, sync, verify-sync', 'connections',
+                      lambda x: x in ('preferences', 'paths', 'connections', 'sync', 'verify-sync'))
+        print('Internal native APIs only. No library import, file move, media search or torrent deletion.')
+        username = prompt('Existing qBittorrent native username', 'admin')
+        password = secret('Existing qBittorrent password (after manual first-password change)')
+        qbit = media_setup.LocalAPI(c, 'qbittorrent')
+        try:
+            qbit.login(username, password)
+            if mode == 'preferences':
+                import qbit_settings
+                print('Choose seeding limits according to your trackers. Reaching a limit stops the torrent; no torrent/data removal is configured.')
+                ratio = float(prompt('Share ratio: -1 unlimited, or 1–100', '-1',
+                                     lambda x: bool(re.fullmatch(r'-1|(?:[1-9][0-9]?|100)(?:\.[0-9]+)?', x))))
+                minutes = int(prompt('Seeding minutes: -1 unlimited, or 60–525600', '-1',
+                                     lambda x: x == '-1' or x.isdigit() and 60 <= int(x) <= 525600))
+                reviewed = qbit_settings.plan(qbit, ratio, minutes)
+                for key, value in reviewed.changes.items(): print(key, ':', reviewed.before[key], '->', value)
+                print('Existing torrents:', len(reviewed.torrents), '| Per-torrent overrides are preserved.')
+                if yes('Apply these reviewed preferences without moving files or changing individual torrent overrides?'):
+                    if reviewed.changes: self.invalidate('qbittorrent')
+                    qbit_settings.apply(qbit, ratio, minutes, reviewed)
+                    self.mark('qbit-preferences-verified')
+                return
+            arrs = {app: media_setup.LocalAPI(c, app) for app in ('radarr', 'sonarr')}
+            if mode == 'paths':
+                changes = media_setup.plan(qbit, arrs)
+                for app, endpoint, data, _ in changes: print(app, endpoint, data)
+                if not changes: print('Categories and library roots already match.')
+                elif yes('Apply these additive settings to the verified existing media paths?'):
+                    self.invalidate('qbittorrent', 'radarr', 'sonarr')
+                    media_setup.apply(qbit, arrs, changes)
+                else: return
+                self.mark('media-paths-verified')
+                return
+            prowlarr = media_setup.LocalAPI(c, 'prowlarr')
+            if mode == 'verify-sync':
+                print('Observed Prowlarr indexer IDs:', media_integrations.verify_sync(arrs, prowlarr.request('GET', '/indexer')))
+                self.mark('media-sync-verified')
+                return
+            h.require(not media_setup.plan(qbit, arrs), 'Complete media paths first; use m > paths')
+            review = media_integrations.plan(arrs, prowlarr, username, password)
+            for line in media_integrations.summary(review): print(line)
+            if mode == 'connections' and yes('Test and save these native connections (secrets retained only in native application databases)?'):
+                for app in ('radarr', 'sonarr', 'prowlarr'): onboarding.record(self.state, app, 'configured', False)
+                self.save()
+                media_integrations.apply(arrs, prowlarr, username, password, review)
+                self.mark('media-connections-tested')
+                print('Native connections read back and tested. Personal indexer setup, sync verification and browser acceptance remain separate.')
+            elif mode == 'sync' and yes('Trigger additive sync for these two reviewed application providers?'):
+                self.invalidate('radarr', 'sonarr', 'prowlarr')
+                print('Observed indexer IDs:', media_integrations.sync(prowlarr, arrs, review))
+                self.mark('media-sync-verified')
+        finally:
+            try: qbit.logout()
+            except (h.SafetyError, OSError): print('Session logout failed; invalidate the temporary session in qBittorrent.')
+
+    def radarr_proxy(self):
+        self.require_step('applications')
+        import radarr_proxy
+        c = self.c()
+        review = radarr_proxy.inspect(c)
+        print('Observed proxy IPv4:', review['address'])
+        print('Radarr effective TrustedNetworks:', review['trusted'])
+        print('Radarr effective OIDC client ID:', review['client_id'] or '(unset; inspect native settings)')
+        print('Radarr effective OIDC authority:', review['authority'] or '(unset; inspect native settings)')
+        print('Compare the actual browser authorization client_id and redirect_uri with the separate radarr-oidc provider.')
+        print('Expected login: https://radarr.' + c['DOMAIN'] + '/signin-oidc')
+        print('Expected logout: https://radarr.' + c['DOMAIN'] + '/signout-callback-oidc')
+        print('This does not prove the cause of a redirect error. Compare the observed client ID and authority against the actual failed request.')
+        if not yes('Persist this single proxy IPv4 and Radarr /32 trust for subsequent managed deployments?'): return
+        c['TRAEFIK_PROXY_IP'] = review['address']
+        save_environment(self.environment, c)
+        onboarding.record(self.state, 'radarr', 'confirmed', False)
+        self.save()
+        print('Saved. Recreate infrastructure, then media using the controller in a maintenance window.')
+        print('Test fresh login/logout locally, through the tunnel, and after recreation/reboot. No containers were changed now.')
+
+    def onboarding(self):
+        """Adopt existing application setup without redeployment or provider writes."""
+        h.require(self.environment.is_file(), 'Configure or recover the external host.env before adoption')
+        c = self.c()
+        names = onboarding.selected(self.state.get('selected', []), c.get('COMPOSE_PROFILES', ''))
+        print('Application evidence: selected / configured / started / native API / manually confirmed')
+        print('Native API checks do not prove login, permissions or working integrations.')
+        pending = onboarding.pending_bootstrap(c)
+        if pending: print('Protected bootstrap/recovery work still pending (contents withheld):', ', '.join(pending))
+        for name in names:
+            flags = ['yes' if onboarding.ok(self.state, name, field) else '-'
+                     for field in ('configured', 'started', 'verified', 'confirmed')]
+            print(f"  {name:14} selected / " + ' / '.join(flags))
+        print('Type adopt to inspect an existing managed stack without redeploying it.')
+        name = prompt('Application to inspect/adopt (back returns)', validate=lambda x: x in names or x == 'adopt')
+        if name == 'adopt':
+            stack = prompt('Existing stack to adopt', validate=lambda x: x in APP_STACKS)
+            h.gates(c, stack)
+            h.health(c, stack)
+            if not yes('Record this running stack as selected, leaving configuration and acceptance pending?'): return
+            self.state['selected'] = sorted(set(self.state.get('selected', []) + [stack]))
+            for app in onboarding.selected([stack], c.get('COMPOSE_PROFILES', '')):
+                onboarding.record(self.state, app, 'started')
+            self.mark('applications')
+            return
+        stack, instructions = onboarding.APPS[name]
+        print(instructions)
+        print('Detailed procedure:', h.ROOT / 'docs/reinstall-guide.md')
+        action = prompt('Action: inspect, configured, test, confirm, revoke', 'inspect',
+                        lambda x: x in ('inspect', 'configured', 'test', 'confirm', 'revoke'))
+        if action == 'inspect':
+            try:
+                h.health(c, stack)
+            except (h.SafetyError, subprocess.CalledProcessError):
+                onboarding.record(self.state, name, 'started', False)
+                self.save()
+                raise
+            onboarding.record(self.state, name, 'started')
+        elif action == 'configured':
+            if not yes('Have you reviewed the native configuration and recovery credentials for ' + name + '?'): return
+            onboarding.record(self.state, name, 'configured')
+        elif action == 'test':
+            try:
+                credentials = {}
+                if name in ('jellyfin', 'bazarr'):
+                    credentials['token'] = secret(name + ' native API key (session only)')
+                elif name in ('qbittorrent', 'files', 'uptime-kuma'):
+                    credentials.update(username=prompt('Native username'), password=secret('Native password (session only)'))
+                    if name != 'qbittorrent' and yes('Is native TOTP enabled?'): credentials['otp'] = secret('Current TOTP code')
+                onboarding.probe(c, name, **credentials)
+            except (h.SafetyError, subprocess.CalledProcessError, OSError, ValueError):
+                onboarding.record(self.state, name, 'verified', False)
+                self.save()
+                raise h.SafetyError('Native API check failed or is unsupported; review local configuration. No credentials logged.') from None
+            onboarding.record(self.state, name, 'verified')
+        elif action == 'confirm':
+            h.require(onboarding.ok(self.state, name, 'configured') and onboarding.ok(self.state, name, 'started'),
+                      'Record configuration and inspect container status first')
+            if not yes('Have ALL listed manual acceptance checks passed for ' + name + '?'): return
+            onboarding.record(self.state, name, 'confirmed')
+        else:
+            onboarding.record(self.state, name, 'confirmed', False)
+            self.state['native_stacks'] = [x for x in self.state.get('native_stacks', []) if x != stack]
+        self.save()
+        print('Evidence saved. No application configuration or remote route was changed.')
+
+    def save(self):
+        h.atomic(self.file, json.dumps(self.state, indent=2) + '\n', 0o600)
+
+    def workflow(self):
+        """Ordered application onboarding; each write retains its own approval boundary."""
+        import onboarding_flow as flow
+        self.require_step('applications')
+        steps = flow.steps(self.state.get('selected', []), self.c().get('COMPOSE_PROFILES', ''))
+        h.require(steps, 'Select applications first')
+        while True:
+            progress = self.state.setdefault('flow', {})
+            task_ids = [row[0] for row in steps]
+            if progress.get('tasks') != task_ids:
+                progress.clear(); progress.update(tasks=task_ids, cursor=0, done={})
+                self.save()
+            index = min(progress.get('cursor', 0), len(steps) - 1)
+            step = steps[index]
+            print(f'\nOnboarding {index + 1}/{len(steps)}: {step[1]}')
+            print(flow.instructions(step[4], self.c()))
+            print('Recorded:', progress.get('done', {}).get(step[0], 'pending'))
+            action = prompt('run, next, previous, or back', 'run' if step[2] else 'next',
+                            lambda x: x in ('run', 'next', 'previous'))
+            if action == 'previous':
+                progress['cursor'] = max(0, index - 1); self.save(); continue
+            if action == 'run':
+                h.require(step[2], 'This is a personal/manual acceptance step; follow the displayed instructions')
+                progress.setdefault('done', {}).pop(step[0], None)
+                self.save()  # A crash during an adapter must leave this task pending.
+                self.last_completion = None
+                getattr(self, step[2])(step[3])
+                if self.last_completion:
+                    progress.setdefault('done', {})[step[0]] = 'adapter completed; acceptance still separate'
+                    self.save()
+                continue
+            if step[2]:
+                h.require(step[0] in progress.get('done', {}), 'Run/reconcile this action before moving on')
+            elif not yes('Have you completed the displayed steps and checked their expected result?'):
+                continue
+            else: progress.setdefault('done', {})[step[0]] = 'operator reviewed'
+            if index == len(steps) - 1:
+                self.save()
+                print('Onboarding walkthrough finished. Application acceptance, remote publication and reboot remain separately gated.')
+                return
+            progress['cursor'] = index + 1; self.save()
+
+    def guide(self):
+        """Walk through manual acceptance without restarting completed applications."""
+        guide = h.ROOT / 'docs/reinstall-guide.md'
+        values = self.c() if self.environment.exists() else {}
+        sections = guide.read_text().split('\n## ')[1:]
+        print('Manual setup and acceptance. No application is changed by this guide.')
+        print('Instructions:', guide)
+        for section in sections:
+            title, _, body = section.partition('\n')
+            key = 'guide:' + title.split(' ', 1)[0]
+            if key in self.state.get('completed', []):
+                if not yes('Review completed guide section: ' + title + '?'):
+                    continue
+            for setting in ('DOMAIN', 'LAN_IP', 'RUNTIME_ROOT', 'APPDATA_ROOT', 'SECRETS_ROOT'):
+                if setting in values: body = re.sub(r'\b' + setting + r'\b', lambda match: values[setting], body)
+            print('\n' + title + '\n' + body)
+            if yes('Completed and verified this section (no leaves it pending)?'):
+                self.mark(key)
+            else:
+                print('Left pending. Reopen g to continue; never mark untested setup complete.')
+                return
 
     def tunnel_credentials(self):
         self.require_step('credentials')
@@ -405,8 +1060,10 @@ class Wizard:
         names = selected_apps(prompt('Exact app names to publish (none disables all)', c['REMOTE_APPS'] or ','.join(self.state.get('desired_remote_apps', []))))
         deployed = set(self.state.get('selected', [])) | {'identity', 'infrastructure'}
         h.require(all(REMOTE[name] in deployed for name in names), 'Start and configure each selected app stack first')
-        native = set(self.state.get('native_stacks', [])) | {'identity'}
-        h.require(all(REMOTE[name] in native for name in names), 'Complete local native onboarding for every selected application stack first')
+        native_names = {'home': 'homepage', 'torrent': 'qbittorrent', 'ai': 'open-webui',
+                        'status': 'uptime-kuma', 'hooks': 'n8n'}
+        h.require(all(name == 'auth' or onboarding.ok(self.state, native_names.get(name, name), 'confirmed')
+                      for name in names), 'Confirm local acceptance for each published application using menu a first')
         if 'hooks' in names:
             h.require(yes('Does every published production webhook enforce a secret header/signature, without interactive Cloudflare Access challenges?'),
                       'Authenticated workflow setup is required before publishing hooks')
@@ -497,30 +1154,33 @@ class Wizard:
             os.environ.pop('GITHUB_TOKEN', None)
 
     def menu(self):
-        actions = [
-            ('settings', 'Host settings and external configuration', self.settings),
-            ('bootstrap', 'Install Debian/Docker prerequisites', self.bootstrap),
-            ('storage', 'Verify/mount storage and choose media IDs', self.storage),
-            ('setup', 'Prepare fresh users, folders, keys and networks', self.setup),
-            ('credentials', 'Configure Cloudflare DNS and initial admin credentials', self.credentials),
-            ('foundation', 'Validate and start infrastructure + identity', self.foundation),
-            ('identity', 'Provision SSO policies and finish MFA/DNS locally', self.identity),
-            ('applications', 'Choose/start applications and guide native setup', self.applications),
-            ('tunnel-credentials', 'Create/import a LOCALLY managed Cloudflare Tunnel', self.tunnel_credentials),
-            ('remote', 'Choose local ingress allowlist and publish exact DNS names', self.remote),
-            ('operations', 'Backup, timers, boot services and firewall', self.operations),
-            ('update', 'Check/review a stable GitHub release update', self.update)]
+        actions = [(key, label, getattr(self, method)) for key, label, method in STAGES]
         print('HomeLab console installer. Host-only files:', self.directory)
         print('The OS/internal disk formatting must already be complete. Existing external media is never erased or repermissioned.')
         print('Production installs use verified release archives; local settings are outside source. Type back in a form to return.')
         while True:
-            print('\n--- Installation progress ---')
-            for i, (key, label, _) in enumerate(actions, 1):
-                print(f'{i:2}. [{"done" if key in self.state.get("completed", []) else "    "}] {label}')
-            print(' p. Read-only hardware discovery\n d. Disable remote access immediately\n 0. Exit safely; resume later with the same installer')
-            choice = prompt('Choose a step', '0')
-            if choice == '0': return
+            installer_ui.menu(actions, self.state.get('completed', []))
             try:
+                choice = prompt('Choose a step', '0')
+                if choice == '?':
+                    installer_ui.tools()
+                    choice = prompt('Tool key, or back')
+                if choice == '0': return
+                if choice == 'w': self.workflow(); continue
+                if choice == 'g': self.guide(); continue
+                if choice == 'a': self.onboarding(); continue
+                if choice == 'r': self.radarr_proxy(); continue
+                if choice == 'm': self.media_setup(); continue
+                if choice == 'v': self.verify_restore(); continue
+                if choice == 'c': self.native_configuration(); continue
+                if choice == 'o': self.native_identity(); continue
+                if choice == 'i': self.ai_setup(); continue
+                if choice == 'b': self.host_agent(); continue
+                if choice == 'k': self.monitoring_setup(); continue
+                if choice == 't': self.tailscale_setup(); continue
+                if choice == 'l': self.library_import(); continue
+                if choice == 'j': self.jellyfin_setup(); continue
+                if choice == 'f': self.files_setup(); continue
                 if choice == 'p': h.preflight(); continue
                 if choice == 'd': self.disable_remote(); continue
                 h.require(choice.isdigit() and 1 <= int(choice) <= len(actions), 'Choose a listed step')
@@ -537,7 +1197,11 @@ class Wizard:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state-dir', default='/etc/homelab')
+    parser.add_argument('--preview', action='store_true', help='Display the real menu without host access or changes')
     args = parser.parse_args()
+    if args.preview:
+        installer_ui.menu(STAGES, [])
+        return
     h.require(sys.stdin.isatty(), 'An interactive terminal is required')
     h.root_only()
     os_info = Path('/etc/os-release').read_text()

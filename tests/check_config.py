@@ -14,7 +14,7 @@ from homelab import STACKS, CORE, config
 def _check(temporary):
     c=config(example=True)
     import os
-    env=dict(os.environ,**c,RENDER_GID='1000')
+    env={**os.environ, **c, 'RENDER_GID': '1000'}
     env['REPO_ROOT']=str(root)
     env['SECRETS_ROOT']=str(Path(temporary)/'absent-secrets')
     all_services={}
@@ -23,6 +23,29 @@ def _check(temporary):
                                      '-f',str(root/'stacks'/stack/'compose.yaml'),'--profile','*',
                                      'config','--format','json'],env=env,text=True)
         obj=json.loads(raw)
+        if stack in ('infrastructure', 'media'):
+            override = 'proxy-address.yaml' if stack == 'infrastructure' else 'proxy-trust.yaml'
+            overridden = json.loads(subprocess.check_output([
+                'docker', 'compose', '--env-file', str(root / '.env.example'),
+                '-f', str(root / 'stacks' / stack / 'compose.yaml'),
+                '-f', str(root / 'stacks' / stack / override), '--profile', '*',
+                'config', '--format', 'json'], env={**env, 'TRAEFIK_PROXY_IP': '172.20.0.2'}, text=True))
+            if stack == 'infrastructure':
+                assert overridden['services']['traefik']['networks']['proxy']['ipv4_address'] == '172.20.0.2'
+            else:
+                radarr = overridden['services']['radarr']
+                assert radarr['environment']['RADARR__SERVER__TRUSTEDNETWORKS'] == '172.20.0.2/32'
+                assert not radarr.get('ports')
+                assert not any(key.startswith('RADARR__AUTH__') for key in radarr['environment'])
+                accelerated = json.loads(subprocess.check_output([
+                    'docker', 'compose', '--env-file', str(root / '.env.example'),
+                    '-f', str(root / 'stacks/media/compose.yaml'),
+                    '-f', str(root / 'stacks/media/acceleration.yaml'), 'config', '--format', 'json'],
+                    env={**env, 'DRI_PATH': '/dev/dri/renderD128', 'RENDER_GID': '104'}, text=True))
+                jellyfin = accelerated['services']['jellyfin']
+                assert jellyfin['devices'] == [{'source': '/dev/dri/renderD128', 'target': '/dev/dri/renderD128', 'permissions': 'rwm'}]
+                assert jellyfin['group_add'] == ['104']
+                assert not jellyfin.get('privileged')
         assert obj['name']=='homelab-'+stack
         assert obj['services']
         for name,svc in obj['services'].items():

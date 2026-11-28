@@ -395,7 +395,23 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(ingress[-1],{'service':'http_status:404'})
         self.assertTrue(all('noTLSVerify' not in i.get('originRequest',{}) for i in ingress))
         self.assertEqual((runtime/'files.yaml').stat().st_mode & 0o777,0o600)
-        self.assertEqual(json.loads((runtime/'files.yaml').read_text())['server']['sources'][0]['config']['defaultEnabled'],False)
+        self.assertTrue(all(not source['config']['defaultEnabled'] for source in
+                            json.loads((runtime/'files.yaml').read_text())['server']['sources']))
+
+    def test_filebrowser_temporary_password_is_removed_from_render_on_staged_cleanup(self):
+        import files_setup
+        runtime = Path(self.c['RUNTIME_ROOT'])
+        for sub in ('traefik', 'homepage'): (runtime / sub).mkdir(parents=True)
+        (Path(self.c['APPDATA_ROOT']) / 'files').mkdir(parents=True)
+        files_setup.prepare_bootstrap(self.c, 'owner', 'private-bootstrap-password')
+        h.render(self.c)
+        self.assertIn('private-bootstrap-password', (runtime / 'files.yaml').read_text())
+        self.assertEqual((runtime / 'files.yaml').stat().st_mode & 0o777, 0o600)
+        pending = files_setup.bootstrap_path(self.c)
+        pending.rename(pending.with_suffix('.verified'))
+        h.render(self.c)
+        self.assertNotIn('private-bootstrap-password', (runtime / 'files.yaml').read_text())
+        self.assertEqual(files_setup.bootstrap_credentials(self.c)['username'], 'owner')
 
     def test_backup_failure_restarts_original_running_services(self):
         (self.secret/'restic-password').write_text('test-only-password')

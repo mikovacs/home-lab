@@ -34,6 +34,8 @@ The low-level `make init` command creates missing configuration for manual setup
 | DISK_WARN, DISK_CRITICAL, MIN_MEDIA_FREE_GIB | Disk thresholds and media start free-space floor |
 | SERVICE_MEMORY, SERVICE_CPUS | Global defaults for services without dedicated overrides |
 | POSTGRES_MEMORY, AUTHENTIK_MEMORY, JELLYFIN_MEMORY, MEDIA_SERVICE_MEMORY, N8N_MEMORY | Optional stack-specific container memory overrides in .env |
+| JELLYFIN_REMOTE_MBPS | Desired global remote per-stream limit; default 10 Mbps, applied/read back by installer c, not merely by Compose |
+| JELLYFIN_ACCELERATION, DRI_PATH, RENDER_GID, JELLYFIN_DRI_DEVICE | Default disabled; installer c records a probed single render node and identity; controller/systemd retain the override |
 | JELLYFIN_PUBLIC_ENABLED | Default no; opt-in direct Jellyfin HTTPS on dedicated TCP 9443, with separate router forwarding and pinned DDNS setup; see [remote access](remote-access.md#direct-public-jellyfin-https-opt-in) |
 | STACK_START_TIMEOUT | Compose startup wait in seconds, default 600; containers are recreated to refresh binds |
 | AI_MEMORY, AI_CPUS, WEBUI_MEMORY | AI workload caps; explicit activation still required |
@@ -42,6 +44,8 @@ The low-level `make init` command creates missing configuration for manual setup
 
 Application addresses use DOMAIN; common addresses are listed in the [README](../README.md), with the complete route definitions in Compose and the renderer. Rename them consistently in Compose labels, renderer, Authentik providers and DNS. Explicit hostnames and ports are deliberate access policy; do not introduce wildcard tunnel ingress. Default qBittorrent peer port is 6881; if changing it, also update its listen settings and firewall rules. Keep all optional overrides in the one selected host environment for Dockge parity.
 
+`TRAEFIK_PROXY_IP` is optional and empty by default. Installer **r** adopts one inspected private Docker address for persistent Traefik addressing and Radarr `/32` forwarded-header trust. Use controller-managed deployments to retain both overrides; see [Radarr diagnosis](authentication.md).
+
 ## Secret files
 
-Secrets are individual files in `SECRETS_ROOT`. Generated keys are never overwritten. External files: cloudflare-dns-token, admin-htpasswd, optional tunnel-credentials, files-oidc.json, terminal-ssh/{id_ed25519,known_hosts}, restic-env.json, monitor-webhook.json and smart-devices.json. See the respective guides. Never put credentials in .env or tracked YAML.
+Secrets are individual files in `SECRETS_ROOT`. Generated keys are never overwritten. External files: cloudflare-dns-token, admin-htpasswd, optional tunnel-credentials, {files,radarr,ai}-oidc.json (and protected .pending recovery files), managed webui-bootstrap.env, beszel-agent-key/token, terminal-ssh/{id_ed25519,known_hosts}, restic-env.json, monitor-webhook.json and smart-devices.json. See the respective guides. Never put credentials in .env or tracked YAML.

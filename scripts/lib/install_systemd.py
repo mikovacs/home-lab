@@ -32,6 +32,13 @@ def install_units(c, *, target=Path('/etc/systemd/system'), dry=False):
         if '[Service]' in content and relative.suffix != '.conf':
             content = content.replace('[Service]', '[Service]\nEnvironment=PYTHONDONTWRITEBYTECODE=1\n'
                                       'Environment=HOMELAB_ENV_FILE=' + str(h.env_file()))
+        if relative.suffix != '.conf':
+            marker = '# Managed by HomeLab: ' + str(relative) + '\n'
+            if destination.exists():
+                previous = destination.read_text()
+                h.require(previous.startswith(marker) or previous == content,
+                          f'Existing unmanaged or changed legacy unit; review without overwriting: {destination}')
+            content = marker + content
         plan[destination] = content
     if not dry:
         h.root_only()

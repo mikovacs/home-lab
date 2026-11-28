@@ -16,6 +16,22 @@ Run maintenance commands from the recovered source directory with `HOMELAB_ENV_F
 
 A non-destructive restore drill should use a disposable empty staging target and isolated Compose project/networks/ports. Do not point test apps at the real media mount or production database paths. Validate a database import into a disposable database, file checksums, account login and restored credentials without sending real webhook actions. Record date, snapshot ID, duration and result in an untracked operations log. Repository tests do not replace this drill.
 
+### Staged database verification commands
+
+Installer **v** runs these checks interactively and records each completed check independently; it never enables timers. Alternatively, select the same `HOMELAB_ENV_FILE` as the recovered release. Replace `STAGED_TARGET` with the new directory created by `make restore`, not its nested appdata directory:
+
+```sh
+python3 scripts/lib/restore_verify.py --target STAGED_TARGET
+python3 scripts/lib/restore_verify.py --target STAGED_TARGET --postgres authentik
+python3 scripts/lib/restore_verify.py --target STAGED_TARGET --postgres n8n
+```
+
+The first command discovers SQLite headers, copies each database and any WAL/SHM companions into a private temporary directory, and runs `PRAGMA integrity_check` there. Staged originals are never opened for writing. A count of zero is not evidence that an expected SQLite application was backed up; compare the count and staged inventory with your selected apps. Symlinks and non-SQLite files with database extensions require manual review.
+
+Each explicit PostgreSQL command imports the expected staged logical dump into a uniquely named disposable container using the current release's pinned PostgreSQL image. Use the matching recovered release. It publishes no ports, has no network or host-data binds, drops capabilities, runs as UID 70, and uses temporary memory-backed storage. It checks public tables and TCP password login, including rejection of an incorrect password, then removes only its labelled container. Credentials are generated in a private temporary file, never command arguments. A full import is limited to 1 GiB container memory and 768 MiB database storage; a larger database needs a separately reviewed isolated drill with a larger budget, not a production destination.
+
+The commands do not start applications, verify application-level login or prove decryption of saved credentials. Those remain required acceptance checks. If forcibly killed, inspect leftover `homelab-restore-test-*` containers by their `homelab.restore-test` label; remove only the exact disposable test container. Do not prune unrelated resources. Keep the offline recovery key and verify application access before enabling backup timers.
+
 ## Roll back an update
 
 Restore the previous reviewed Compose pins and matching pre-upgrade database/app state into clean appdata paths after stopping writers. Keep failed state for investigation. Container image downgrade alone cannot undo schema migrations; never assume reverse migrations exist. Media requires no restoration because it was excluded and never overwritten.

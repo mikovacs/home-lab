@@ -1,0 +1,4 @@
+services:
+  radarr:
+    environment:
+      RADARR__SERVER__TRUSTEDNETWORKS: ${TRAEFIK_PROXY_IP:?Review the proxy address in the installer first}/32

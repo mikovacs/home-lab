@@ -33,9 +33,13 @@ A network failure can leave some DNS records created. Retrying reuses exact matc
 
 ## Tailscale and private terminal
 
-Tailscale is a manual host integration. Follow [official Linux installation](https://tailscale.com/kb/1031/install-linux), review its signed package repository, authorize devices and restrict grants to required SSH/HTTPS access. The installer does not install or enroll it. No auth key belongs in Git.
+Tailscale installation, enrollment and tailnet policy are manual; **t** configures the bounded host-side route afterward. Follow [official Linux installation](https://tailscale.com/kb/1031/install-linux), review its signed package repository, authorize devices and restrict grants to required SSH/HTTPS access. The installer does not install or enroll it. No auth key belongs in Git.
 
-HTTPS binds the LAN IP. A Tailscale address alone does not make that listener reachable: configure routing to the LAN IP or review a listener override. `ADMIN_CIDRS` defaults include `100.64.0.0/10`; narrow this to administrator devices where possible and enforce tailnet grants.
+After enrollment, use **t** from a retained LAN recovery session. It verifies the daemon is online, reads only the required route/DNS/NAT preferences and refuses existing broader routes or an exit-node advertisement. Review the exact server LAN `/32`, source NAT disabled and server DNS acceptance disabled. Enter explicit administrator device Tailscale `/32` addresses; the displayed `ADMIN_CIDRS` replacement contains those devices plus the configured LAN recovery range, removing broad tailnet access. Approval writes a dedicated persistent IPv4-forwarding file, uses `tailscale set` for those three preferences, verifies readback, saves external host settings and renders private access rules. Existing unmanaged forwarding files are not overwritten.
+
+Apply the reviewed firewall through step 11. Route approval, restricted grants, split DNS and external-network tests below remain mandatory; host readback does not verify tailnet policy. If a command fails after writing forwarding state, review the partial result and rerun **t**; it does not reset other Tailscale preferences or enroll another identity.
+
+HTTPS binds the LAN IP. A Tailscale address alone does not make that listener reachable: configure routing to the LAN IP or review a listener override. New configurations allow only the LAN by default. Add explicit administrator device `/32` addresses through **t** and enforce tailnet grants; do not grant the entire `100.64.0.0/10` range.
 
 For access only to this server, advertise and approve `LAN_IP/32`, not the entire LAN. Enable persistent IPv4 forwarding on the host. With Docker services on the same host, disable subnet source NAT (`tailscale set --snat-subnet-routes=false`) so Traefik sees the administrator's Tailscale address instead of a Docker bridge gateway. Add the administrator device's /32 to `ADMIN_CIDRS`, preserve the LAN recovery range, and render the configuration. Docker replies return through their host gateway; routes to other LAN devices require a separate return-routing review.
 

@@ -18,6 +18,8 @@ Single-node Debian 13 HomeLab, modular Docker Compose stacks. Keep source, comme
 - Pin maintained image versions in Compose, review upstream documentation/licenses, and keep AI opt-in. Do not add heavyweight infrastructure without an architectural reason.
 - Keep documentation focused on the current system: setup, usage, configuration and recovery. Update it with behavior or architecture changes; do not add audit reports, decision histories or changelogs. Do not claim verification that has not occurred.
 
+For every new application, follow the full lifecycle in [Adding a service](docs/adding-services.md), including installer adoption, authentication, boot, recovery and acceptance tests.
+
 ## Verification
 
 Run make validate, make test, ShellCheck and shfmt on install.sh and scripts/*.sh, yamllint, and tests/check_docs.py. Add regression tests for changed safety behavior. CI validates and packages releases; it never deploys the HomeLab.

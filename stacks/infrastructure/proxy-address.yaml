@@ -1,0 +1,5 @@
+services:
+  traefik:
+    networks:
+      proxy:
+        ipv4_address: ${TRAEFIK_PROXY_IP:?Review the proxy address in the installer first}

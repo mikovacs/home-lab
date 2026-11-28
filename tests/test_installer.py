@@ -215,6 +215,7 @@ class InstallerTests(unittest.TestCase):
                 wizard = ui.Wizard(self.base)
                 wizard.state = {'completed': ['identity', 'tunnel-credentials'],
                                 'selected': ['storage'], 'native_stacks': ['storage']}
+                ui.onboarding.record(wizard.state, 'files', 'confirmed')
                 wizard.mark('applications')
                 before = wizard.file.read_bytes()
                 tls_error = ui.ssl.SSLCertVerificationError('test certificate failure') if failure == 'tls' else None
@@ -360,6 +361,10 @@ class InstallerTests(unittest.TestCase):
 
     def test_redeploy_invalidates_native_approval_until_reconfirmed(self):
         wizard = ui.Wizard(self.base); c = self.values()
+        Path(c['SECRETS_ROOT']).mkdir(mode=0o700)
+        appdata = Path(c['APPDATA_ROOT']) / 'files'
+        appdata.mkdir(parents=True)
+        (appdata / 'database.sqlite').write_bytes(b'existing-native-state')
         wizard.state.update(completed=['identity', 'native-accounts'], selected=['storage'], native_stacks=['storage'])
         with patch.object(wizard, 'c', return_value=c), patch.object(ui, 'prompt', side_effect=['storage', 'none']), \
              patch.object(ui, 'yes', side_effect=[True, False]), patch.object(h, 'gates'), \
@@ -395,6 +400,24 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(save.call_args.args[1]['COMPOSE_PROFILES'], 'bazarr,admin')
             else:
                 controller.assert_not_called()
+
+    def test_interrupted_stack_sequence_retains_partial_evidence_without_done_stage(self):
+        wizard = ui.Wizard(self.base); c = self.values()
+        wizard.state.update(completed=['identity', 'applications'], selected=['media', 'management'])
+        def deploy(action, *args):
+            if args[-1] == 'management': raise KeyboardInterrupt()
+        with patch.object(wizard, 'c', return_value=c), patch.object(ui, 'prompt', side_effect=['media,management', 'none']), \
+             patch.object(ui, 'yes', return_value=True), patch.object(h, 'gates'), patch.object(wizard, 'controller', side_effect=deploy):
+            with self.assertRaises(KeyboardInterrupt): wizard.applications()
+        resumed = ui.Wizard(self.base)
+        self.assertNotIn('applications', resumed.state['completed'])
+        self.assertTrue(ui.onboarding.ok(resumed.state, 'radarr', 'started'))
+        self.assertFalse(ui.onboarding.ok(resumed.state, 'homepage', 'started'))
+        self.assertFalse(ui.onboarding.ok(resumed.state, 'radarr', 'confirmed'))
+        with patch.object(resumed, 'c', return_value=c), patch.object(ui, 'prompt', side_effect=['media,management', 'none']), \
+             patch.object(ui, 'yes', return_value=True), patch.object(h, 'gates'), patch.object(resumed, 'controller'):
+            resumed.applications()
+        self.assertIn('applications', ui.Wizard(self.base).state['completed'])
 
     def test_adding_ai_preserves_profiles_of_already_selected_stacks(self):
         wizard = ui.Wizard(self.base); c = self.values()
