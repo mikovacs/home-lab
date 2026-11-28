@@ -34,3 +34,5 @@ Beszel needs a separately configured host agent. Restic and Tailscale are host t
 Review licensing separately for n8n and Open WebUI, hosted service/account terms for Cloudflare and Tailscale, and each downloaded AI model. The repository's MIT license does not cover these dependencies. Paid features are not assumed by the shipped configuration.
 
 Debian packages follow configured security updates. The terminal base is pinned, while apt package versions can advance at rebuild time; rebuild and review it regularly. Image pins and Compose validation do not prove runtime compatibility or absence of vulnerabilities.
+
+Family Hub uses [Tribu v2026-11-24](https://github.com/itsDNNS/tribu/releases/tag/v2026-11-24), its [MIT license](https://github.com/itsDNNS/tribu/blob/v2026-11-24/LICENSE), official multi-architecture GHCR images, [PostgreSQL](https://www.postgresql.org/docs/16/) and [Valkey](https://valkey.io/topics/). See [Family Hub](family.md) for the runtime, authentication and backup contract.

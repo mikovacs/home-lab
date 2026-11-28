@@ -35,7 +35,7 @@ def main():
         c = h.config(example=True)
         c.update(RUNTIME_ROOT=str(base), SECRETS_ROOT=str(base / 'secrets'),
                  DOMAIN='audit.test', IDENTITY_READY='yes', REMOTE_READY='yes',
-                 REMOTE_APPS='auth,home,hooks', JELLYFIN_PUBLIC_ENABLED='yes', PUID=str(os.getuid()), PGID=str(os.getgid()))
+                 REMOTE_APPS='auth,home,hooks,family', JELLYFIN_PUBLIC_ENABLED='yes', PUID=str(os.getuid()), PGID=str(os.getgid()))
         for path in ('traefik', 'homepage', 'secrets'):
             (base / path).mkdir()
         h.render(c)
@@ -95,7 +95,7 @@ def main():
             # Keep the process alive without sending any external requests.
             stub = stub.replace('Thread().join()', 'from threading import Event; Event().wait()')
             docker('create', '--name', name + '-origin', '--network', name,
-                   '--network-alias', 'jellyfin', '--network-alias', 'server', '--network-alias', 'n8n', '--network-alias', 'homepage',
+                   '--network-alias', 'jellyfin', '--network-alias', 'server', '--network-alias', 'n8n', '--network-alias', 'homepage', '--network-alias', 'family',
                    '--memory', '64m', '--read-only', '--cap-drop', 'ALL', python_image, 'python', '-c', stub)
             created.append(name + '-origin'); docker('start', created[-1])
             docker('create', '--name', name + '-proxy', '--network', name,
@@ -147,7 +147,7 @@ def main():
                 if time.monotonic() >= deadline: raise AssertionError('Public Jellyfin listener not ready')
                 time.sleep(0.2)
             for host in ('docker', 'terminal', 'traefik', 'adguard', 'monitor', 'auth',
-                         'home', 'radarr', 'sonarr', 'files', 'unknown'):
+                         'home', 'radarr', 'sonarr', 'files', 'family', 'unknown'):
                 for path in ('/', '/outpost.goauthentik.io/callback'):
                     assert status(host + '.audit.test', path,
                                   {'X-Forwarded-Host': 'jellyfin.audit.test', 'X-Forwarded-For': '127.0.0.1'},
@@ -174,6 +174,8 @@ def main():
                          'monitor.audit.test', 'plex.audit.test', 'jellyfin.audit.test', 'auth.audit.test.evil.test', 'evil.test'):
                 for path in ('/', '/outpost.goauthentik.io/ping'):
                     assert status(host, path, {'X-Forwarded-Host': 'auth.audit.test', 'X-Forwarded-For': '127.0.0.1'}) == 404, (host, path)
+            assert status('family.audit.test', '/auth/oidc/callback') == 204
+            assert status('family.audit.test', '/dav/') == 204
             assert status('hooks.audit.test', '/webhook/probe') == 204
             for path in ('/rest/settings', '/webhook-test/probe', '/webhook/../rest/settings',
                          '/webhook/%2e%2e/rest/settings', '/outpost.goauthentik.io/ping'):
@@ -185,6 +187,8 @@ def main():
                 if time.monotonic() >= deadline: raise AssertionError('Public Jellyfin disable did not apply')
                 time.sleep(0.2)
             wait_status('auth.audit.test', 404)
+            assert status('family.audit.test', '/auth/oidc/callback') == 404
+            assert status('family.audit.test', '/dav/') == 404
             assert status('hooks.audit.test', '/webhook/probe') == 404
             assert status('home.audit.test', '/outpost.goauthentik.io/ping') == 404
             docker('exec', name + '-origin', 'python', '-c', probe)

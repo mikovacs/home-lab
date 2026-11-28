@@ -80,3 +80,5 @@ Backups include application state, configuration and secrets. They **do not incl
 - `tests/`: automated checks and opt-in Docker tests.
 
 CI checks the source and packages releases. It never deploys the server.
+
+Optional [Family Hub (Tribu)](docs/family.md) adds a private household calendar, shopping, meals and chores through the `family` installer selection.

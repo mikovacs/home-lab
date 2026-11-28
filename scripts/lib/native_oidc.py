@@ -7,6 +7,7 @@ import secrets
 import homelab as h
 
 APPS = {
+    'family': ('family', '/auth/oidc/callback', ('homelab-admins', 'family-users')),
     'files': ('files', '/api/auth/oidc/callback', ('homelab-admins', 'homelab-users')),
     'ai': ('ai', '/oauth/oidc/callback', ('homelab-admins', 'ai-users')),
     'radarr': ('radarr-oidc', '/signin-oidc', ()),

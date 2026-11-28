@@ -62,6 +62,19 @@ def _check(temporary):
                 assert port.get('host_ip') not in (None,'0.0.0.0','::'),(stack,name,port)
             if name=='postgres':assert not svc.get('ports')
             if stack=='media':assert svc['restart']=='no'
+        if stack == 'family':
+            services = obj['services']
+            assert all(not service.get('ports') for service in services.values())
+            assert set(services['postgres']['networks']) == {'db'}
+            assert set(services['backend']['networks']) == {'db', 'app', 'proxy'}
+            assert set(services['family']['networks']) == {'app', 'proxy'}
+            assert services['backend']['environment']['MCP_ENABLED'] == 'false'
+            assert services['backend']['environment']['ALLOW_OPEN_REGISTRATION'] == 'false'
+            assert services['backend']['environment']['DAV_STORAGE_FOLDER'] == '/tmp/radicale-data'
+            assert services['backend']['user'] == '1000:1000'
+            assert services['backend']['read_only']
+            assert services['family']['labels']['traefik.http.routers.family.middlewares'] == 'family-private@file,headers@file'
+            assert services['family']['labels']['traefik.http.routers.family.entrypoints'] == 'websecure'
         if stack=='media':
             for name in ['radarr','sonarr','qbittorrent']:
                 s=obj['services'][name]

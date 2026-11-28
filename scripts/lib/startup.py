@@ -100,7 +100,7 @@ def wait_for_files_oidc(c, dry=False):
 
 
 def wait_for_provider(c, slug, dry=False):
-    if slug not in ('files', 'ai'):
+    if slug not in ('files', 'ai', 'family'):
         raise ValueError('Unsupported local OIDC startup provider')
     host = 'auth.' + c['DOMAIN']
     issuer = f'https://{host}/application/o/{slug}/'

@@ -174,7 +174,7 @@ def authentik(api, domain, progress=lambda message: None):
         return rows[0]
 
     groups = {}
-    for name in ('homelab-admins', 'homelab-users', 'media-users', 'automation-users', 'ai-users'):
+    for name in ('homelab-admins', 'homelab-users', 'media-users', 'automation-users', 'ai-users', 'family-users'):
         rows = [r for r in api.listing('/core/groups/?' + urllib.parse.urlencode({'name': name})) if r['name'] == name]
         need(len(rows) <= 1, 'Duplicate identity group: ' + name)
         need(not rows or not rows[0].get('is_superuser'), 'Existing HomeLab access group must not grant Authentik superuser rights: ' + name)

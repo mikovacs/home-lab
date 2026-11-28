@@ -22,8 +22,8 @@ from installer_api import (APIError, JsonAPI, AdGuardAPI, adguard, authentik, cl
 
 REMOTE = {'auth': 'identity', 'home': 'management', 'files': 'storage', 'radarr': 'media',
           'sonarr': 'media', 'prowlarr': 'media', 'torrent': 'media', 'n8n': 'automation',
-          'ai': 'ai', 'status': 'monitoring', 'hooks': 'automation'}
-APP_STACKS = ('media', 'storage', 'monitoring', 'management', 'automation', 'ai')
+          'ai': 'ai', 'status': 'monitoring', 'hooks': 'automation', 'family': 'family'}
+APP_STACKS = ('media', 'storage', 'monitoring', 'management', 'automation', 'family', 'ai')
 
 
 STAGES = [
@@ -542,7 +542,7 @@ class Wizard:
         import native_oidc
         self.require_step('identity')
         c = self.c()
-        app = app or prompt('Native OIDC application: files, radarr, ai', validate=lambda x: x in native_oidc.APPS)
+        app = app or prompt('Native OIDC application: files, radarr, ai, family', validate=lambda x: x in native_oidc.APPS)
         api = JsonAPI('http://127.0.0.1:9000/api/v3', secret('Authentik administrator API token (session only)'))
         for row in api.listing('/crypto/certificatekeypairs/'):
             print('Signing key:', row['pk'], row.get('name', ''))
@@ -559,14 +559,27 @@ class Wizard:
                       'clientSecret': secret('Existing native provider client secret (retained; never rotated)')}
         else:
             client = native_oidc.credentials(source)
-        if not yes('Create/reuse this confidential provider and restricted bindings, keeping ForwardAuth unchanged?'): return
-        target = {'files': 'files', 'radarr': 'radarr', 'ai': 'open-webui'}[app]
+        if app == 'family':
+            import tribu_setup
+            h.require('family' in self.state.get('selected', []), 'Select/adopt Family Hub first')
+            native = tribu_setup.API(c, secret('Tribu instance-admin token (admin:read and admin:write; session only)'))
+            activation = tribu_setup.plan(native, c['DOMAIN'], client)
+            print('Tribu fields to change:', ', '.join(activation.changes) or '(none)')
+            print('Invitation-bound signup; existing verified-email accounts may link; password recovery remains enabled.')
+        question = ('Create/reuse this provider and apply the reviewed native Tribu SSO settings?' if app == 'family'
+                    else 'Create/reuse this confidential provider and restricted bindings, keeping ForwardAuth unchanged?')
+        if not yes(question): return
+        target = {'files': 'files', 'radarr': 'radarr', 'ai': 'open-webui', 'family': 'tribu'}[app]
         onboarding.record(self.state, target, 'configured', False); self.save()
         issuer = native_oidc.apply(api, c['DOMAIN'], app, signing_key, email, reviewed, path, client)
         print('Protected native credentials saved. Issuer:', issuer)
         if app == 'files':
             self.controller('render')
             print('Redeploy storage to load native OIDC, then test recovery login and actual folder permissions.')
+        elif app == 'family':
+            tribu_setup.apply(native, c['DOMAIN'], client, activation)
+            self.mark('family-native-settings')
+            print('Tribu settings and container-side TLS discovery verified. Test fresh SSO and recovery login before publication.')
         elif app == 'radarr':
             print('Native Radarr settings can now be reviewed; r must already have pinned/recreated the actual proxy.')
             if yes('Review native Radarr OIDC activation now?'):
@@ -764,7 +777,7 @@ class Wizard:
         count = restore_verify.sqlite_check(root)
         if count:
             self.mark('restore-sqlite-checked')
-        for database in ('authentik', 'n8n'):
+        for database in ('authentik', 'n8n', 'tribu'):
             if yes('Import the staged ' + database + ' dump into a disposable, network-isolated database (1 GiB RAM budget)?'):
                 restore_verify.postgres_check(c, root, database)
                 self.mark('restore-' + database + '-import-checked')
@@ -1061,9 +1074,13 @@ class Wizard:
         deployed = set(self.state.get('selected', [])) | {'identity', 'infrastructure'}
         h.require(all(REMOTE[name] in deployed for name in names), 'Start and configure each selected app stack first')
         native_names = {'home': 'homepage', 'torrent': 'qbittorrent', 'ai': 'open-webui',
-                        'status': 'uptime-kuma', 'hooks': 'n8n'}
+                        'status': 'uptime-kuma', 'hooks': 'n8n', 'family': 'tribu'}
         h.require(all(name == 'auth' or onboarding.ok(self.state, native_names.get(name, name), 'confirmed')
                       for name in names), 'Confirm local acceptance for each published application using menu a first')
+        if 'family' in names:
+            h.require('auth' in names, 'Family SSO requires publishing auth together with family')
+            h.require({'family-native-provider', 'family-native-settings'} <= set(self.state['completed']),
+                      'Complete Family Hub native OIDC setup before publication')
         if 'hooks' in names:
             h.require(yes('Does every published production webhook enforce a secret header/signature, without interactive Cloudflare Access challenges?'),
                       'Authenticated workflow setup is required before publishing hooks')
@@ -1118,7 +1135,7 @@ class Wizard:
         if 'units' in self.state['completed'] and 'media' in self.state.get('selected', []) and yes('Enable verified-mount media startup on boot?'):
             h.run(['systemctl', 'enable', '--now', 'homelab-media.service'])
         if 'units' in self.state['completed']:
-            for stack in ('storage', 'management', 'ai'):
+            for stack in ('storage', 'management', 'family', 'ai'):
                 if stack in self.state.get('selected', []) and yes(f'Enable verified-mount {stack} startup on boot?'):
                     h.run(['systemctl', 'enable', '--now', f'homelab-{stack}.service'])
         if 'units' in self.state['completed'] and 'firewall' in self.state['completed'] and yes('Persist the already-tested firewall at boot?'):

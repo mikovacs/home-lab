@@ -4,6 +4,9 @@ import homelab as h
 
 # Stable task ID, title, installer method, fixed action, manual handbook section.
 TASKS = {
+ 'family': [('family-owner', 'Family Hub owner, members and recovery', None, None, 'family'),
+            ('family-native-provider', 'Family Hub native Authentik OIDC', 'native_identity', 'family', 'family-sso'),
+            ('family-acceptance', 'Family Hub daily use, backup and access acceptance', None, None, 'family')],
  'media': [
   ('qbit-owner', 'qBittorrent first login and recovery', None, None, 'qbit'),
   ('qbit-policy', 'Review connection and seeding policy', 'media_setup', 'preferences', 'qbit'),

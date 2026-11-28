@@ -56,3 +56,5 @@ Retention keeps 7 daily, 4 weekly and 6 monthly snapshots by default. `make back
 For an offsite backend, set `RESTIC_REPOSITORY` in the selected host environment and provide credentials in protected `SECRETS_ROOT/restic-env.json`, as a JSON map. The map accepts backend credentials such as AWS keys, not `RESTIC_*` or process execution overrides. SFTP host keys and access need separate trusted setup. This controller still requires the verified local data mount.
 
 Initialize each destination deliberately. If you replicate snapshots to another repository, use supported Restic operations and check recovery at that destination. Never point a synchronization or cleanup job at the retained media library.
+
+The optional `family` stack adds a quiesced `tribu.sql` dump, PostgreSQL appdata, native exports and stable file secrets. Staged verification supports `--postgres tribu`; see [Family Hub recovery](family.md#boot-backup-and-recovery).

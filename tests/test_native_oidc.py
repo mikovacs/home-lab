@@ -18,7 +18,7 @@ class Identity:
             '/propertymappings/provider/scope/': [{'pk': scope, 'scope_name': scope, 'managed': 'goauthentik.io/providers/oauth2/scope-' + scope}
                                                 for scope in ('openid', 'profile', 'email')],
             '/crypto/certificatekeypairs/': [{'pk': 'key'}],
-            '/core/groups/': [{'pk': name, 'name': name, 'is_superuser': False} for name in ('homelab-admins', 'homelab-users', 'ai-users')],
+            '/core/groups/': [{'pk': name, 'name': name, 'is_superuser': False} for name in ('homelab-admins', 'homelab-users', 'ai-users', 'family-users')],
             '/core/users/': [{'pk': 4, 'email': 'owner@example.test', 'is_active': True}],
             '/core/applications/?superuser_full_list=true': [], '/providers/oauth2/': [],
             '/policies/bindings/?target=app': [],
@@ -43,25 +43,40 @@ class NativeIdentityTests(unittest.TestCase):
         return m.plan(api, 'example.test', app, 'key', 'owner@example.test')
 
     def test_creation_resume_private_files_and_idempotency(self):
+        self.check_creation_resume('files')
+
+    def test_family_provider_resume_preserves_credentials(self):
+        self.check_creation_resume('family')
+
+    def check_creation_resume(self, app):
         api = Identity()
         with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'files-oidc.json'
+            path = Path(temporary) / (app + '-oidc.json')
             client = m.credentials(path)
-            review = self.review(api)
+            review = self.review(api, app)
             api.fail_binding = True
-            with self.assertRaises(h.SafetyError): m.apply(api, 'example.test', 'files', 'key', '', review, path, client)
+            with self.assertRaises(h.SafetyError): m.apply(api, 'example.test', app, 'key', '', review, path, client)
             self.assertFalse(path.exists())
             pending = path.with_name(path.name + '.pending')
             self.assertEqual(pending.stat().st_mode & 0o777, 0o600)
             self.assertEqual(m.credentials(pending), client)
             api.fail_binding = False
-            issuer = m.apply(api, 'example.test', 'files', 'key', '', self.review(api), path, client)
-            self.assertEqual(issuer, 'https://auth.example.test/application/o/files/')
+            issuer = m.apply(api, 'example.test', app, 'key', '', self.review(api, app), path, client)
+            self.assertEqual(issuer, 'https://auth.example.test/application/o/' + app + '/')
             self.assertFalse(pending.exists()); self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             count = len(api.writes)
-            m.apply(api, 'example.test', 'files', 'key', '', self.review(api), path, client)
+            m.apply(api, 'example.test', app, 'key', '', self.review(api, app), path, client)
             self.assertEqual(len(api.writes), count)
-            self.assertNotIn(client['clientSecret'], repr(self.review(api)))
+            self.assertNotIn(client['clientSecret'], repr(self.review(api, app)))
+
+    def test_family_exact_callback_groups_and_no_logout_wildcard(self):
+        review = self.review(Identity(), 'family')
+        self.assertEqual(review.slug, 'family')
+        self.assertEqual(review.principals, [('group', 'homelab-admins'), ('group', 'family-users')])
+        self.assertEqual(review.desired['redirect_uris'], [{'matching_mode': 'strict',
+            'url': 'https://family.example.test/auth/oidc/callback', 'redirect_uri_type': 'authorization'}])
+        self.assertEqual(review.desired['client_type'], 'confidential')
+        self.assertEqual(review.desired['signing_key'], 'key')
 
     def test_radarr_exact_https_login_logout_and_one_user(self):
         review = self.review(Identity(), 'radarr')

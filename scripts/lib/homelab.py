@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-STACKS = ('infrastructure', 'identity', 'media', 'storage', 'automation',
+STACKS = ('infrastructure', 'identity', 'media', 'storage', 'automation', 'family',
           'monitoring', 'management', 'remote-access', 'ai')
 CORE = ('infrastructure', 'identity', 'monitoring', 'management')
 # MemTotal excludes reserved RAM. Allow 512 MiB of reservations on an 8 GiB host.
@@ -25,15 +25,16 @@ AI_MIN_VISIBLE_RAM_MIB = 7680
 MEDIA_DIRS = ('media/movies', 'media/tv', 'downloads/torrents/complete/movies',
               'downloads/torrents/complete/tv', 'downloads/torrents/incomplete')
 SECRET_NAMES = ('authentik-db-password', 'authentik-secret-key', 'n8n-db-password',
-                'n8n-encryption-key', 'webui-secret-key', 'restic-password')
+                'n8n-encryption-key', 'tribu-db-password', 'tribu-jwt-secret', 'webui-secret-key', 'restic-password')
 STACK_SECRETS = {'infrastructure': ('cloudflare-dns-token', 'admin-htpasswd'),
                  'identity': ('authentik-db-password', 'authentik-secret-key'),
                  'automation': ('n8n-db-password', 'n8n-encryption-key'),
+                 'family': ('tribu-db-password', 'tribu-jwt-secret'),
                  'ai': ('webui-secret-key',), 'remote-access': ('admin-htpasswd',),
                  'monitoring': ('admin-htpasswd',)}
 APPS = {'traefik': 0, 'adguard-conf': 0, 'adguard-work': 0,
         'authentik-postgres': 70, 'authentik-data': 1000, 'authentik-templates': 1000,
-        'n8n-postgres': 70, 'n8n': 1000, 'radarr': None, 'sonarr': None,
+        'tribu-postgres': 70, 'tribu-backups': 1000, 'n8n-postgres': 70, 'n8n': 1000, 'radarr': None, 'sonarr': None,
         'prowlarr': None, 'qbittorrent': None, 'bazarr': None, 'jellyfin': None, 'files': None,
         'kuma': 0, 'beszel': 0, 'homepage': None, 'dockge': 0, 'webui': 0}
 
@@ -258,7 +259,8 @@ def prepare(c, dry=False):
         mkdir_new(c[name], mode=0o755)
     for name, uid in APPS.items():
         mkdir_new(Path(c['APPDATA_ROOT'])/name, int(c['PUID']) if uid is None else uid,
-                  int(c['PGID']) if uid is None else uid)
+                  int(c['PGID']) if uid is None else uid,
+                  mode=0o700 if name.startswith('tribu-') else 0o750)
     for sub in ('traefik','beszel','homepage','dumps','restore'):
         mkdir_new(Path(c['RUNTIME_ROOT'])/sub, int(c['PUID']) if sub=='homepage' else 0,
                   int(c['PGID']) if sub=='homepage' else 0, 0o755 if sub in ('traefik','beszel','homepage') else 0o700)
@@ -292,7 +294,7 @@ def generate_secrets(c, dry=False):
         if not p.exists():
             atomic(p, secrets.token_hex(32)+'\n', 0o600)
             # Native file-secret consumers run as UID 1000; parent stays root-only.
-            if name in ('authentik-db-password','authentik-secret-key','n8n-db-password','n8n-encryption-key'):
+            if name in ('authentik-db-password','authentik-secret-key','n8n-db-password','n8n-encryption-key','tribu-db-password','tribu-jwt-secret'):
                 os.chown(p,1000,1000)
     print('Generated missing secrets. Add cloudflare-dns-token, admin-htpasswd and optional tunnel-credentials manually.')
 
@@ -324,6 +326,11 @@ def render(c):
                    'admin-auth':{'basicAuth':{'usersFile':'/run/secrets/admin-htpasswd','removeHeader':True}},
                    'sso':{'forwardAuth':{'address':'http://server:9000/outpost.goauthentik.io/auth/traefik',
                                         'trustForwardHeader':False,'authResponseHeaders':['X-authentik-username','X-authentik-email','X-authentik-groups']}}}
+    family_lan = ipaddress.ip_network(c['LAN_CIDR'])
+    require(family_lan.version == 4 and family_lan.is_private and family_lan.prefixlen > 0,
+            'Family LAN allowlist must be a private IPv4 network')
+    middlewares['family-private'] = {'ipAllowList': {'sourceRange': list(dict.fromkeys(
+        [str(family_lan)] + admin))}}
     # Alias server resolves only on shared proxy network; no public/internal API catch-all bypass.
     # PocketBase uses Authorization for its native token. Authenticate the proxy
     # session using cookies only; leave the original token untouched for Beszel.
@@ -345,8 +352,9 @@ def render(c):
                'sonarr':('http://sonarr:8989',['sso@file']),'prowlarr':('http://prowlarr:9696',['sso@file']),
                'torrent':('http://qbittorrent:8080',['sso@file']),'n8n':('http://n8n:5678',['sso@file']),
                'ai':('http://webui:8080',['sso@file']),'status':('http://kuma:3001',['sso@file']),
-               'hooks':('http://n8n:5678',[])}
+               'hooks':('http://n8n:5678',[]),'family':('http://family:3000',[])}
     remote = [x.strip() for x in c['REMOTE_APPS'].split(',') if x.strip()]
+    require('family' not in remote or 'auth' in remote, 'Family SSO requires auth in REMOTE_APPS')
     require(len(remote)==len(set(remote)), 'Duplicate remote application')
     require(set(remote) <= set(allowed), 'Forbidden remote app (private admin and media streaming cannot be exported)')
     require(not remote or c['REMOTE_READY']=='yes' and c['IDENTITY_READY']=='yes', 'Complete identity/endpoint setup before remote exposure')
@@ -399,10 +407,10 @@ def render(c):
     atomic(runtime/'files.yaml',json.dumps(files,indent=2)+'\n',0o600)
     if os.geteuid()==0:os.chown(runtime/'files.yaml',int(c['PUID']),int(c['PGID']))
     services=[]
-    groups={'Media':['jellyfin','radarr','sonarr','prowlarr','torrent'],'Storage':['files'],'Automation':['n8n'],
+    groups={'Media':['jellyfin','radarr','sonarr','prowlarr','torrent'],'Storage':['files'],'Automation':['n8n'],'Family':['family'],
             'Artificial intelligence':['ai'],'Monitoring':['status','monitor'],'Infrastructure':['auth','adguard','traefik'],'Administration':['docker','terminal']}
     for group,names in groups.items():
-        services.append({group:[{n:{'href':f'https://{n}.{c["DOMAIN"]}','description':n}} for n in names]})
+        services.append({group:[{('Family Hub' if n == 'family' else n):{'href':f'https://{n}.{c["DOMAIN"]}','description':('Calendar, shopping, meals and chores' if n == 'family' else n)}} for n in names]})
     hp = runtime/'homepage'
     atomic(hp/'services.yaml',json.dumps(services,indent=2)+'\n',0o644)
     atomic(hp/'settings.yaml',json.dumps({'title':'HomeLab','theme':'dark'})+'\n',0o644)
@@ -430,6 +438,9 @@ def gates(c, stack):
         require(c['ADMIN_SSH_USER'] not in ('SET_ME','root') and c['ADMIN_SSH_HOST']!='SET_ME', 'Configure non-root SSH target')
         for name in ('id_ed25519','known_hosts'):
             require((Path(c['SECRETS_ROOT'])/'terminal-ssh'/name).is_file(), 'Provision pinned terminal SSH credentials')
+    if stack=='family':
+        total = int(re.search(r'MemTotal:\s+(\d+)', Path('/proc/meminfo').read_text())[1]) // 1024
+        require(total >= 3584, 'Family Hub requires a 4 GiB-class host; reserve 2 GiB for this stack')
     if stack=='ai':
         total = int(re.search(r'MemTotal:\s+(\d+)',Path('/proc/meminfo').read_text())[1])//1024
         require(total>=AI_MIN_VISIBLE_RAM_MIB,
@@ -451,9 +462,9 @@ def deploy(c, stack, dry=False):
         wait_for_files_oidc(c, dry=dry)
         from files_setup import require_initial_owner
         require_initial_owner(c)
-    if stack == 'ai' and (Path(c['SECRETS_ROOT']) / 'ai-oidc.json').is_file():
+    if stack in ('ai', 'family') and (Path(c['SECRETS_ROOT']) / (stack + '-oidc.json')).is_file():
         from startup import wait_for_provider
-        wait_for_provider(c, 'ai', dry=dry)
+        wait_for_provider(c, stack, dry=dry)
     timeout = start_timeout(c)
     # Source directory replacement and remounted storage need fresh bind mounts, even with unchanged YAML.
     compose(c,stack,'up','-d','--force-recreate','--wait','--wait-timeout',timeout,dry=dry)
@@ -603,7 +614,7 @@ def backup(c,dry=False,check=False,prune=False,init=False):
             writers=[s for s in services if s not in ('postgres','socket-proxy','cloudflared')]
             if writers:
                 compose(c,n,'stop',*writers,dry=dry)
-        for n,db in [('identity','authentik'),('automation','n8n')]:
+        for n,db in [('identity','authentik'),('automation','n8n'),('family','tribu')]:
             if 'postgres' in active[n]:
                 if dry:
                     print('DRY RUN: pg_dump',n)

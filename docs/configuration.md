@@ -49,3 +49,5 @@ Application addresses use DOMAIN; common addresses are listed in the [README](..
 ## Secret files
 
 Secrets are individual files in `SECRETS_ROOT`. Generated keys are never overwritten. External files: cloudflare-dns-token, admin-htpasswd, optional tunnel-credentials, {files,radarr,ai}-oidc.json (and protected .pending recovery files), managed webui-bootstrap.env, beszel-agent-key/token, terminal-ssh/{id_ed25519,known_hosts}, restic-env.json, monitor-webhook.json and smart-devices.json. See the respective guides. Never put credentials in .env or tracked YAML.
+
+Select optional stack `family` for [Family Hub](family.md) at `family.DOMAIN`. It reuses `TZ`, `APPDATA_ROOT`, `SECRETS_ROOT`, `LAN_CIDR` and `ADMIN_CIDRS`; publish it only after native SSO acceptance with both `auth,family` in `REMOTE_APPS`.

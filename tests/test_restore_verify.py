@@ -45,8 +45,14 @@ class RestoreVerificationTests(unittest.TestCase):
             with self.assertRaises(h.SafetyError): verify.sqlite_check(Path(tmp))
 
     def test_sql_import_is_isolated_and_cleanup_targets_only_labelled_id(self):
+        self.check_sql_import('authentik', 'identity')
+
+    def test_family_sql_import_uses_family_image_and_isolated_state(self):
+        self.check_sql_import('tribu', 'family')
+
+    def check_sql_import(self, database, stack):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
-            root = Path(tmp); dump = root / 'srv/runtime/dumps/authentik.sql'
+            root = Path(tmp); dump = root / ('srv/runtime/dumps/' + database + '.sql')
             dump.parent.mkdir(parents=True); dump.write_text('CREATE TABLE example (id integer);')
             calls = []; names = []
             def run(args, **kwargs):
@@ -67,8 +73,9 @@ class RestoreVerificationTests(unittest.TestCase):
                     return json.dumps([{'Id': 'owned-test-id', 'Config': {'Labels': {'homelab.restore-test': names[0]}}}])
                 return ''
             definition = json.dumps({'services': {'postgres': {'image': 'postgres:17.7-alpine3.23'}}})
-            with patch.object(h, 'compose', return_value=definition), patch.object(h, 'run', side_effect=run):
-                verify.postgres_check({'RUNTIME_ROOT': '/srv/runtime'}, root, 'authentik')
+            with patch.object(h, 'compose', return_value=definition) as compose, patch.object(h, 'run', side_effect=run):
+                verify.postgres_check({'RUNTIME_ROOT': '/srv/runtime'}, root, database)
+                self.assertEqual(compose.call_args.args[1], stack)
             self.assertEqual(calls[-1], ['docker', 'rm', '-f', 'owned-test-id'])
             self.assertEqual(dump.read_text(), 'CREATE TABLE example (id integer);')
 

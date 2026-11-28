@@ -480,7 +480,7 @@ class IdentityAPITests(unittest.TestCase):
             return data or {}
         client.listing.side_effect = listing; client.request.side_effect = request
         groups = api.authentik(client, 'lab.test')
-        self.assertEqual(len(groups), 5)
+        self.assertEqual(len(groups), 6)
         providers = [data for method, path, data in calls if path == '/providers/proxy/']
         self.assertEqual(len(providers), 10)
         self.assertTrue(all(p['mode'] == 'forward_single' and p['skip_path_regex'] == '' for p in providers))
