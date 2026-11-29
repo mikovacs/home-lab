@@ -161,7 +161,8 @@ def _check(temporary):
     assert overlay['services']['mount-guard']['network_mode']=='none'
     for target in ('/srv/media', '/srv/downloads'):
         volume = next(v for v in overlay['services']['files']['volumes'] if v['target'] == target)
-        assert volume['read_only'] and volume['bind']['create_host_path'] is False
+        # Compose versions may omit false-valued bind fields from normalized JSON.
+        assert volume['read_only'] and volume.get('bind', {}).get('create_host_path', False) is False
     assert any(v['target']=='/expected-device' and v['source'].endswith('/'+c['MEDIA_UUID'])
                for v in overlay['services']['mount-guard']['volumes'])
     secret_dir=Path(temporary)/'absent-secrets';secret_dir.mkdir()
