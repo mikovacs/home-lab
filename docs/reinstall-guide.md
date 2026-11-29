@@ -2,13 +2,15 @@
 
 Use the release's `install.sh`. After starting selected applications, **w** runs the ordered onboarding walkthrough. The [manual procedures](manual-steps.md) give numbered instructions, expected results and troubleshooting for every personal/device/provider task. The installer menu's **g** opens this guide one section at a time and records explicit acceptance outside the checkout. It does not replay provider mutations or restart applications. Enter `back` to return. Never copy secrets from an old installation into Git. For a replacement server, decide first whether to restore existing application databases or create new accounts; do not bootstrap over restored state.
 
+Before retiring an existing host, follow [cleanup and reinstall boundaries](reinstall-cleanup.md). Decide user access using the [group catalog](users.md), and prepare [iCloud SMTP](email.md).
+
 Follow this execution order for a new host or a staged replacement. On a restored host, inspect/adopt matching state instead of repeating bootstrap. Menu confirmations are acceptance records, not substitutes for the result in the final column.
 
 | Order | Execute | Accept only after |
 | --- | --- | --- |
 | 1. Debian, hardware, disks | Steps 1–4; `p` discovery; confirm existing UUID mounts and numeric service IDs | Correct devices/mounts, readable paths, retained media/hardlinks; no format or recursive permission change |
 | 2. Proxy, DNS, TLS | Steps 5–7 provision Traefik/AdGuard/Authentik; set router DHCP DNS manually | Valid local HTTPS and service-to-service DNS; no public fallback DNS masking split DNS |
-| 3. Identity and authorization | Step 7 groups/policies; `o` native providers; enroll MFA/recovery manually | Allowed and denied fresh accounts tested; native login distinguished from ForwardAuth |
+| 3. Identity and authorization | Step 7 groups/policies; `u` named users; `o` native providers; enroll MFA/recovery manually | Allowed and denied fresh accounts tested; native login distinguished from ForwardAuth |
 | 4. qBittorrent | Change initial password manually; `m > paths / preferences` | Native login, categories, shared `/data`, reviewed seeding policy; existing torrent paths retained |
 | 5. Arr and indexers | `m > connections`; personal nCore setup; `m > sync / verify-sync` | Native connection tests and actual indexers in both destinations; no global forced sync |
 | 6. Existing libraries | `l` for a reviewed folder/title ID or native unmonitored import | Correct title/path, no search/download, retained files and hardlinks |
@@ -19,7 +21,7 @@ Follow this execution order for a new host or a staged replacement. On a restore
 | 11. AI opt-in | Step 8 explicit AI selection; `i > budget / bootstrap / cleanup / oidc / model` | Temporary secret removed, recovery/OIDC login, explicitly approved model inference within budget |
 | 12. n8n Community | Native owner setup behind ForwardAuth; create a disposable workflow | Native account works; no claim of Community native SSO; credentials remain private |
 | 13. Private administration | Explicit `admin` profile for Dockge; set native owner | LAN/Tailscale access works; public and tunnel denial tested |
-| 14. Kuma/notifications | `k > bootstrap / monitors / resend`; sender verification in provider | Selected monitors receive test/failure/recovery notifications; inbox delivery observed |
+| 14. Kuma/notifications | `k > bootstrap / monitors / icloud`; verified iCloud custom-domain sender | Selected monitors receive test/failure/recovery notifications; inbox delivery observed |
 | 15. Beszel host | Native hub owner/system; `b` reviewed agent package/credentials/unit | Host metrics, pinned agent, no Docker socket, restart after reboot |
 | 16. Cloudflare Tunnel | Steps 9–10 locally managed credentials and exact allowlist | TLS origin checks, exact nonconflicting DNS and external allowed/denied logins |
 | 17. Tailscale | Personal enrollment, then `t`; manual route approval/grants/split DNS | Only server LAN `/32`, source NAT off, explicit admin device `/32`s; hotspot DNS/SSH/HTTPS tests |
@@ -81,7 +83,7 @@ If an API write succeeds but its response is lost, reconnect and repeat the **sa
 
 1. Use **k > bootstrap** for the Kuma owner after native database selection. Create Beszel and n8n native owners through their protected local routes. Configure Dockge using [management](management.md).
 2. Use **k > monitors** to reconcile selected TCP checks. Add availability checks for the selected applications in Kuma. Test actual internal health endpoints; an Authentik redirect alone is not application health.
-3. Use **k > resend**, or configure Resend email notification with a verified sender and your chosen recipient. Enter the API key only in the protected application. Send a test, verify delivery, save, then verify the notification is enabled on every intended monitor (including existing ones).
+3. Use **k > icloud** for your verified iCloud custom-domain sender and chosen recipient; follow [mail setup](email.md). Enter the app-specific password only through hidden input. Send a test, verify delivery, save, then verify the notification is enabled on every intended monitor (including existing ones).
 4. Add the server in Beszel and use **b** to install the version-matched host agent following [monitoring](monitoring.md). Keep Docker monitoring disabled unless root-equivalent Docker access is explicitly reviewed. Verify metrics after a reboot.
 5. Create n8n workflows deliberately and test with disposable inputs before activating schedules. Do not import credentials or enable arbitrary downloaded workflows automatically.
 

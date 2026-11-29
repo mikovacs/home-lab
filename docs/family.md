@@ -12,6 +12,8 @@ Use the installer native OIDC action (`o`, application `family`) after creating 
 
 Cookies are HTTPS-only; the public base URL and browser origin are exact. Backend proxy-header trust is disabled and no broad Docker subnet is trusted: application client-IP logging/rate limits see the internal frontend, so per-client fail2ban rules are not supported. Source filtering remains at Traefik. Private ICS fetches, open registration and the MCP AI endpoint are disabled. The backend can reach local Authentik through the proxy network, including the exact Docker DNS alias `auth.DOMAIN` on Traefik. Before activation, its native discovery API checks certificate validation, the exact issuer and HTTPS endpoints; the installer also verifies that the identity hostname resolves to Traefik. Optional external calendar/weather/push integrations are not configured automatically. Phone sync and display tokens remain native authentication flows and do not traverse interactive ForwardAuth.
 
+To add a person, use installer **u** with `family-users`, then complete their native household invitation and role in Tribu. This group permits SSO without granting HomeLab or household administration. See the [user workflow](users.md).
+
 ## State and credentials
 
 `APPDATA_ROOT/tribu-postgres` holds PostgreSQL state; `APPDATA_ROOT/tribu-backups` holds native exports. Both are included in HomeLab backups. Valkey is disposable coordination/cache state with persistence disabled. DAV uses `/tmp/radicale-data` only as a required working directory; its calendar/contact records remain in PostgreSQL. No media or secondary data mount is used, and no existing data is moved or recursively reowned.

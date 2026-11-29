@@ -174,10 +174,12 @@ def authentik(api, domain, progress=lambda message: None):
         return rows[0]
 
     groups = {}
-    for name in ('homelab-admins', 'homelab-users', 'media-users', 'automation-users', 'ai-users', 'family-users'):
+    from identity_users import GROUPS
+    for name in GROUPS:
         rows = [r for r in api.listing('/core/groups/?' + urllib.parse.urlencode({'name': name})) if r['name'] == name]
         need(len(rows) <= 1, 'Duplicate identity group: ' + name)
-        need(not rows or not rows[0].get('is_superuser'), 'Existing HomeLab access group must not grant Authentik superuser rights: ' + name)
+        need(not rows or (not rows[0].get('is_superuser') and not rows[0].get('parent') and not rows[0].get('parents')),
+             'Existing HomeLab access group must be non-superuser without a parent: ' + name)
         groups[name] = rows[0] if rows else api.request('POST', '/core/groups/', {'name': name, 'is_superuser': False})
     admins = [r for r in api.listing('/core/users/?username=akadmin') if r.get('username') == 'akadmin']
     need(len(admins) == 1, 'Bootstrap akadmin user is unavailable; review initial identity setup.')
@@ -192,9 +194,9 @@ def authentik(api, domain, progress=lambda message: None):
     mappings = [r['pk'] for r in api.listing('/propertymappings/provider/scope/')
                 if r.get('managed') == 'goauthentik.io/providers/proxy/scope-proxy']
     need(mappings, 'Built-in proxy scope mapping is unavailable; check Authentik initialization.')
-    access = {'home': ['homelab-users'], 'radarr': [], 'sonarr': [], 'prowlarr': [],
-              'torrent': [], 'bazarr': [], 'n8n': ['automation-users'], 'ai': ['ai-users'],
-              'status': ['homelab-users'], 'monitor': []}
+    access = {'home': ['homelab-users'], 'radarr': ['radarr-users'], 'sonarr': ['sonarr-users'], 'prowlarr': ['prowlarr-users'],
+              'torrent': ['torrent-users'], 'bazarr': ['bazarr-users'], 'n8n': ['automation-users'], 'ai': ['ai-users'],
+              'status': ['homelab-users'], 'monitor': ['monitor-users']}
     provider_ids = []
     for host, extra_groups in access.items():
         progress('Configuring group-gated SSO: ' + host + '.' + domain)

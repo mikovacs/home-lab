@@ -29,7 +29,7 @@ def one(rows, message):
     return rows[0]
 
 
-def plan(api, domain, app, signing_key, email=''):
+def plan(api, domain, app, signing_key, email='', username=''):
     h.require(app in APPS, 'Unsupported native OIDC application')
     slug, callback, groups = APPS[app]
     flows = api.listing('/flows/instances/')
@@ -53,8 +53,9 @@ def plan(api, domain, app, signing_key, email=''):
     one([x for x in certificates if x['pk'] == signing_key], 'Selected signing key does not exist')
     principals = []
     if app == 'radarr':
-        users = [x for x in api.listing('/core/users/') if x.get('email') == email and x.get('is_active')]
-        principals = [('user', one(users, 'Choose exactly one active Radarr user by email')['pk'])]
+        users = [x for x in api.listing('/core/users/') if x.get('email') == email and x.get('is_active')
+                 and (not username or x.get('username') == username)]
+        principals = [('user', one(users, 'Choose exactly one active Radarr user by username and email')['pk'])]
     else:
         rows = api.listing('/core/groups/')
         for name in groups:
@@ -98,11 +99,11 @@ def credentials(path):
     return {'clientId': secrets.token_hex(24), 'clientSecret': secrets.token_hex(48)}
 
 
-def apply(api, domain, app, signing_key, email, reviewed, path, client):
+def apply(api, domain, app, signing_key, email, reviewed, path, client, username=""):
     h.require(isinstance(client, dict) and all(isinstance(client.get(key), str) and client[key]
               and not any(x.isspace() for x in client[key]) for key in ('clientId', 'clientSecret')),
               'Native client credentials must be nonempty, single-line values')
-    h.require(plan(api, domain, app, signing_key, email) == reviewed, 'Identity configuration changed after review')
+    h.require(plan(api, domain, app, signing_key, email, username) == reviewed, 'Identity configuration changed after review')
     provider = reviewed.provider
     h.require(not provider or provider.get('client_id') == client['clientId'], 'Protected client ID differs from the native provider')
     path = Path(path)
@@ -124,7 +125,7 @@ def apply(api, domain, app, signing_key, email, reviewed, path, client):
         if not any(x.get(kind) == principal for x in reviewed.bindings):
             api.request('POST', '/policies/bindings/', {'target': application['pk'], kind: principal,
                         'order': order, 'enabled': True, 'negate': False})
-    after = plan(api, domain, app, signing_key, email)
+    after = plan(api, domain, app, signing_key, email, username)
     h.require(after.provider.get('client_id') == client['clientId']
               and all(any(x.get(kind) == principal for x in after.bindings) for kind, principal in after.principals),
               'Native OIDC readback incomplete; keep application onboarding pending')

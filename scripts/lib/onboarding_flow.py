@@ -22,7 +22,7 @@ TASKS = {
  'storage': [('files', 'FileBrowser cleanup, OIDC and source access', None, None, 'files')],
  'monitoring': [('kuma-owner', 'Kuma database and owner', 'monitoring_setup', 'bootstrap', 'kuma'),
                 ('kuma-monitors', 'Reconcile HTTP, DNS and TLS monitors', 'monitoring_setup', 'health', 'kuma'),
-                ('notifications', 'Verified sender and alert delivery', None, None, 'resend'),
+                ('notifications', 'Verified sender and alert delivery', None, None, 'icloud'),
                 ('beszel', 'Host agent and actual host metrics', None, None, 'beszel')],
  'management': [('dashboard', 'Private dashboard and access tests', None, None, 'dashboard')],
  'automation': [('n8n', 'Native Community owner and disposable workflow', None, None, 'n8n')],

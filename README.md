@@ -15,11 +15,14 @@ The Bash entrypoint opens an interactive Python installer. It downloads a publis
    ```
 
 4. Work through the menu: host settings, Docker, existing storage, credentials, identity/DNS, then applications.
-5. Finish each application's first-login setup and the [installation checks](docs/installation-checks.md). Enable remote access and scheduled backups only when their setup is complete.
+5. Use **u** to create named users and select [application groups](docs/users.md), and **e** for [iCloud custom-domain mail](docs/email.md).
+6. Finish each application's first-login setup and the [installation checks](docs/installation-checks.md). Enable remote access and scheduled backups only when their setup is complete.
 
 Download the installer from [GitHub Releases](https://github.com/mikovacs/home-lab/releases). For this private repository, sign in to download the assets and supply a read-only release-access token when prompted. If using a public fork, change the repository name and omit `--private`.
 
 You need a published release, an existing ext4 media disk, a separate ext4 data disk, and a domain managed through Cloudflare DNS for the supplied HTTPS configuration. Cloudflare Tunnel is optional even when Cloudflare DNS is used for certificates. See [manual OS setup](docs/os-installation.md) and [hardware requirements](docs/hardware.md).
+
+Before reinstalling an existing server, follow [configuration cleanup](docs/reinstall-cleanup.md) and the [reinstallation guide](docs/reinstall-guide.md).
 
 The installer never formats or repairs disks, reorganizes the media library or recursively changes its permissions. Applications can write only to their assigned paths. Jellyfin read media without write access.
 

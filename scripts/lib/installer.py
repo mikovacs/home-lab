@@ -337,6 +337,7 @@ class Wizard:
             self.mark('identity-provisioned')
         self.require_step('identity-provisioned')
         print('\nOpen https://auth.' + c['DOMAIN'] + ' locally; log in as akadmin with your chosen password.')
+        print('Use tool u to create named users and choose their groups before native OIDC setup. Keep akadmin for recovery.')
         print('Enroll MFA on your device, save recovery codes offline, and test one allowed and one denied user.')
         print('AdGuard owner, upstreams and exact service rewrites were configured through its loopback API. Verify DNS from a LAN client.')
         print('Configure router DHCP DNS and split-DNS rewrites only after testing; SSH by numeric LAN IP must still work.')
@@ -418,7 +419,7 @@ class Wizard:
         import kuma_setup
         c = self.c()
         h.require('monitoring' in self.state.get('selected', []), 'Select/adopt monitoring first')
-        action = action or prompt('Kuma action: bootstrap, monitors, health or resend', 'health', lambda x: x in ('bootstrap', 'monitors', 'health', 'resend'))
+        action = action or prompt('Kuma action: bootstrap, monitors, health, icloud or resend', 'health', lambda x: x in ('bootstrap', 'monitors', 'health', 'icloud', 'resend'))
         if action == 'bootstrap':
             print('Complete the native database selection first if Kuma shows it; existing owners are never reset.')
             username = prompt('Native Kuma owner username')
@@ -459,12 +460,16 @@ class Wizard:
             selected = prompt('Monitor IDs that should receive this notification, comma separated',
                               validate=lambda x: bool(re.fullmatch(r'[0-9]+(?:,[0-9]+)*', x)))
             ids = list(dict.fromkeys(map(int, selected.split(','))))
-            sender = prompt('Resend-verified sender email')
+            sender = prompt('Verified sender email')
             recipient = prompt('Explicit notification recipient email')
-            desired = kuma_setup.resend(sender, recipient, secret('Resend sending API key (stored in Kuma only)'))
+            if action == 'icloud':
+                desired = kuma_setup.icloud(sender, recipient, prompt('Full iCloud SMTP login email'),
+                                            secret('Apple app-specific password (stored in Kuma only)'))
+            else:
+                desired = kuma_setup.resend(sender, recipient, secret('Resend sending API key (stored in Kuma only)'))
             reviewed = kuma_setup.notification_plan(api, desired, ids)
             print('Test email:', sender, '->', recipient, '| Selected monitor IDs:', ids)
-            if yes('Is the sender verified in Resend, and do you approve sending a test email and assigning only these monitors?'):
+            if yes('Is the sender verified with the selected mail provider, and do you approve a test email and assigning only these monitors?'):
                 self.invalidate('uptime-kuma')
                 kuma_setup.notification_apply(api, desired, ids, reviewed)
                 self.mark('kuma-notification-tested')
@@ -538,6 +543,38 @@ class Wizard:
             if yes('Run the installed-model check and harmless inference test now?'):
                 ai_setup.model(c, name, download=download); self.mark('ai-model-tested')
 
+    def email_setup(self):
+        import mail_setup
+        username = prompt('Full iCloud SMTP login address (usually your @icloud.com address)')
+        sender = prompt('Existing verified iCloud custom-domain sender address')
+        password = secret('Apple app-specific password (never your Apple account password)')
+        mail_setup.settings(username, sender, password)
+        print('SMTP: smtp.mail.me.com:587 with STARTTLS | Login:', username, '| From:', sender)
+        if yes('Save these private Authentik mail settings? This does not send mail or restart services.'):
+            mail_setup.save(self.c(), username, sender, password)
+            print('Recreate identity explicitly, then run the Authentik test_email command from docs/email.md and verify delivery.')
+
+    def identity_users(self):
+        import identity_users
+        self.require_step('identity-provisioned')
+        api = JsonAPI('http://127.0.0.1:9000/api/v3', secret('Authentik administrator API token (session only)'))
+        for name, description in identity_users.GROUPS.items(): print(name + ': ' + description)
+        print('Repeat this tool for each user. Selected managed groups replace the previous selection; other groups are retained.')
+        print('Radarr native OIDC still permits one selected email (o > radarr). Tribu household roles and Files scopes are separate.')
+        username = prompt('Exact username to create or update')
+        email = prompt('Exact user email')
+        groups = [x.strip() for x in prompt('Managed groups, comma separated (none to remove all managed access)').split(',') if x.strip()]
+        if groups == ['none']: groups = []
+        reviewed = identity_users.plan(api, username, email, groups)
+        print('User:', username, '| Email:', email, '| Selected groups:', reviewed.groups)
+        print('Group IDs before:', reviewed.before.get('groups', []), '| after:', reviewed.after)
+        pending = not reviewed.before or reviewed.before.get('attributes', {}).get(identity_users.MARKER) is True
+        password = new_password('Initial password (retain the same password for resume)') if pending else None
+        if yes('Apply this exact user and group selection?'):
+            identity_users.apply(api, reviewed, password)
+            self.mark('named-users-configured')
+            print('Verified identity settings. Enroll MFA and test fresh allowed/denied logins; existing app sessions may remain active.')
+
     def native_identity(self, app=None):
         import native_oidc
         self.require_step('identity')
@@ -547,8 +584,9 @@ class Wizard:
         for row in api.listing('/crypto/certificatekeypairs/'):
             print('Signing key:', row['pk'], row.get('name', ''))
         signing_key = prompt('Existing signing key ID')
+        username = prompt('Exact active Radarr username') if app == 'radarr' else ''
         email = prompt('Exact active Radarr user email') if app == 'radarr' else ''
-        reviewed = native_oidc.plan(api, c['DOMAIN'], app, signing_key, email)
+        reviewed = native_oidc.plan(api, c['DOMAIN'], app, signing_key, email, username)
         print('Native application:', reviewed.slug)
         for uri in reviewed.desired['redirect_uris']: print(uri['redirect_uri_type'] + ':', uri['url'])
         print('Allowed principal IDs:', reviewed.principals)
@@ -571,7 +609,7 @@ class Wizard:
         if not yes(question): return
         target = {'files': 'files', 'radarr': 'radarr', 'ai': 'open-webui', 'family': 'tribu'}[app]
         onboarding.record(self.state, target, 'configured', False); self.save()
-        issuer = native_oidc.apply(api, c['DOMAIN'], app, signing_key, email, reviewed, path, client)
+        issuer = native_oidc.apply(api, c['DOMAIN'], app, signing_key, email, reviewed, path, client, username)
         print('Protected native credentials saved. Issuer:', issuer)
         if app == 'files':
             self.controller('render')
@@ -619,7 +657,19 @@ class Wizard:
         c = self.c()
         h.require('storage' in self.state.get('selected', []), 'Select/adopt storage first')
         h.mounted(c['DATA_ROOT'], c['DATA_UUID'])
-        action = action or prompt('FileBrowser: scopes or cleanup', 'scopes', lambda x: x in ('scopes', 'cleanup'))
+        action = action or prompt('FileBrowser: scopes, cleanup or media', 'scopes', lambda x: x in ('scopes', 'cleanup', 'media'))
+        if action == 'media':
+            h.check_media(c)
+            print('Add read-only Media and Downloads sources. Native Files administrators see all configured sources.')
+            print('Normal users receive no new source grants. Existing manually granted scopes must be reviewed separately.')
+            print('Storage will require both verified mounts. No host files, ownership or permissions are changed.')
+            if yes('Enable these read-only sources and persist the additional storage mount dependency?'):
+                self.invalidate('files')
+                c['FILES_MEDIA_READONLY'] = 'yes'; save_environment(self.environment, c)
+                self.controller('render')
+                h.run([sys.executable, str(h.ROOT / 'scripts/lib/install_systemd.py')])
+                print('Recreate storage explicitly, then test admin visibility and normal-user denial before recording acceptance.')
+            return
         if action == 'cleanup':
             api = files_setup.FilesAPI(c)
             files_setup.verify_bootstrap(c, api)
@@ -1191,6 +1241,8 @@ class Wizard:
                 if choice == 'v': self.verify_restore(); continue
                 if choice == 'c': self.native_configuration(); continue
                 if choice == 'o': self.native_identity(); continue
+                if choice == 'u': self.identity_users(); continue
+                if choice == 'e': self.email_setup(); continue
                 if choice == 'i': self.ai_setup(); continue
                 if choice == 'b': self.host_agent(); continue
                 if choice == 'k': self.monitoring_setup(); continue

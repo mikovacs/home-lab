@@ -4,20 +4,22 @@ The installer waits for Authentik bootstrap and default blueprints, then provisi
 
 Enroll your MFA device, retain offline recovery material, create a named administrator and test both allowed and denied users before confirming `IDENTITY_READY=yes`. Router DNS and browser acceptance remain personal steps. For manual recovery, Authentik port 9000 is loopback-only; use SSH forwarding.
 
+Manage named accounts with installer **u** and the [user/group catalog](users.md). Configure [iCloud outgoing mail](email.md) with **e**.
+
 ## Application access
 
 | Application | Shipped authentication |
 | --- | --- |
 | Authentik | Native accounts and MFA |
 | Homepage | ForwardAuth; `homelab-users` or `homelab-admins` |
-| Radarr, Sonarr, Prowlarr, qBittorrent, optional Bazarr | Admin-group ForwardAuth; retain native login/API keys |
+| Radarr, Sonarr, Prowlarr, qBittorrent, optional Bazarr | Admin or application-specific group ForwardAuth; retain native login/API keys |
 | Jellyfin | Native accounts and Quick Connect; no blanket ForwardAuth on native client requests |
 | FileBrowser Quantum | Native accounts; optional native OIDC configured separately |
 | n8n editor | Native owner plus `automation-users`/admin ForwardAuth |
 | n8n production webhooks | Workflow authentication; no interactive SSO |
 | Open WebUI | Native accounts plus `ai-users`/admin ForwardAuth |
 | Kuma | `homelab-users`/admin ForwardAuth plus native owner |
-| Beszel | Private source restriction, admin-group ForwardAuth and native login |
+| Beszel | Private source restriction, `homelab-admins`/`monitor-users` ForwardAuth and native login |
 | Dockge, Traefik, AdGuard, terminal | Private source restriction and independent basic auth; native login where applicable |
 | PostgreSQL, Ollama | Internal networking; no public route |
 
@@ -25,13 +27,13 @@ The `media-users` group is created but not automatically granted media-administr
 
 ForwardAuth uses Authentik's embedded outpost at `server:9000`, with exact external hostnames and dedicated callback routes. APIs are not globally exempted. Internal clients use Docker service names and native API keys. Use private access or a separately reviewed authenticated route for external API clients.
 
-Beszel's PocketBase API uses `Authorization` for its native token, which conflicts with HTTP Basic authentication. Its dedicated `beszel-sso` middleware sends only cookies to Authentik (plus Traefik's generated forwarded request metadata) and preserves the original authorization header for Beszel. The `homelab-monitor` application permits only `homelab-admins`. Both the application and its outpost callback are source-restricted; neither is available through the tunnel. See [ADR 0002](decisions/0002-beszel-authentication.md).
+Beszel's PocketBase API uses `Authorization` for its native token, which conflicts with HTTP Basic authentication. Its dedicated `beszel-sso` middleware sends only cookies to Authentik (plus Traefik's generated forwarded request metadata) and preserves the original authorization header for Beszel. The `homelab-monitor` application permits `homelab-admins` or `monitor-users`. Both the application and its outpost callback are source-restricted; neither is available through the tunnel. See [ADR 0002](decisions/0002-beszel-authentication.md).
 
 ## Optional native OIDC
 
 ForwardAuth controls access to an application but does not automatically sign in to its native account. Prefer native OIDC where supported; applications with an explicit external-authentication mode can delegate browser authentication to the proxy after verifying every access path is protected. Never use a blanket LAN or shared-container-subnet authentication bypass. Internal API credentials remain separate, server-managed secrets. The free n8n Community edition retains its native account because SSO is not included; Jellyfin retains native accounts for app compatibility; Authentik integration requires a separately reviewed compatible plugin/client flow. Recovery credentials must remain available independently of Authentik.
 
-Use installer **o** for separate native providers for FileBrowser (`files`), Radarr (`radarr-oidc`) and Open WebUI (`ai`). Select an existing signing key; the installer resolves managed OpenID/profile/email scopes and default flows, applies strict HTTPS callbacks and restricts bindings to the intended groups or one exact active Radarr user. Conflicting providers, bindings or signing configuration stop the action; it never repurposes ForwardAuth, adds HTTP callbacks or rotates existing secrets silently.
+Use installer **o** for separate native providers for FileBrowser (`files`), Radarr (`radarr-oidc`) and Open WebUI (`ai`). Select an existing signing key; the installer resolves managed OpenID/profile/email scopes and default flows, applies strict HTTPS callbacks and restricts bindings to the intended groups or one exact active Radarr user selected by username and email. A shared recovery email must not select the wrong identity. Conflicting providers, bindings or signing configuration stop the action; it never repurposes ForwardAuth, adds HTTP callbacks or rotates existing secrets silently.
 
 Client credentials are saved as 0600 `SECRETS_ROOT/<app>-oidc.json` only after provider/application/binding readback. A `.pending` file persists the generated identity before the first write, so an interrupted request can be reconciled without creating another client. Keep pending files protected and retry through **o**, not by editing wizard state. Adopting an existing provider requires its existing client secret if no protected local file exists. FileBrowser rendering consumes its protected file; explicitly redeploy storage afterward. WebUI uses **i > oidc**. For Radarr, **o > radarr** offers a separate reviewed application-side activation after provider creation/reuse; **r** must already have pinned/recreated and verified the single proxy. It checks discovery from inside Radarr with TLS validation, preserves unrelated native settings and stores a private `radarr-before-native-oidc.json` recovery snapshot before changing authentication. Existing conflicting client/authority/user values stop activation. Recreate Radarr with the managed controller afterward. All browser login/logout, denied-user and recovery checks remain separate.
 

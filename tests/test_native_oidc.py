@@ -42,6 +42,18 @@ class NativeIdentityTests(unittest.TestCase):
     def review(self, api, app='files'):
         return m.plan(api, 'example.test', app, 'key', 'owner@example.test')
 
+    def test_radarr_exact_username_disambiguates_shared_recovery_email(self):
+        api = Identity()
+        api.rows['/core/users/'] = [
+            {'pk': 4, 'username': 'akadmin', 'email': 'owner@example.test', 'is_active': True},
+            {'pk': 6, 'username': 'mikovacs', 'email': 'owner@example.test', 'is_active': True},
+        ]
+        with self.assertRaises(h.SafetyError): self.review(api, 'radarr')
+        reviewed = m.plan(api, 'example.test', 'radarr', 'key', 'owner@example.test', 'mikovacs')
+        self.assertEqual(reviewed.principals, [('user', 6)])
+        with self.assertRaises(h.SafetyError):
+            m.plan(api, 'example.test', 'radarr', 'key', 'wrong@example.test', 'mikovacs')
+
     def test_creation_resume_private_files_and_idempotency(self):
         self.check_creation_resume('files')
 

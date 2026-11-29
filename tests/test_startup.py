@@ -196,6 +196,17 @@ class StartupTests(unittest.TestCase):
                 install_systemd.install_units(self.c, target=target)
             atomic.assert_not_called()
 
+    def test_optional_files_media_requires_both_mounts_at_boot(self):
+        target = self.root / 'units'
+        c = {**self.c, 'FILES_MEDIA_READONLY': 'yes'}
+        def run(command, **kwargs):
+            return 'media.mount' if command[-1] == c['MEDIA_ROOT'] else 'data.mount'
+        with patch.object(h, 'root_only'), patch.object(h, 'run', side_effect=run):
+            install_systemd.install_units(c, target=target)
+        unit = (target / 'homelab-storage.service').read_text()
+        self.assertIn('BindsTo=data.mount media.mount', unit)
+        self.assertIn('RequiresMountsFor=' + c['DATA_ROOT'] + ' ' + c['MEDIA_ROOT'], unit)
+
     def test_invalid_lan_configuration_never_installs_docker_guard(self):
         for override in ({'LAN_IP': '0.0.0.0'}, {'LAN_INTERFACE': 'SET_ME'},
                          {'NETWORK_START_TIMEOUT': '0'}):

@@ -109,6 +109,7 @@ def configuration_directory(c, canonical=True):
 
 def validate_paths(c, check_config_canonical=True):
     configured_profiles(c)
+    require(c.get('FILES_MEDIA_READONLY', 'no') in ('yes', 'no'), 'FILES_MEDIA_READONLY must be yes or no')
     require(c.get('JELLYFIN_PUBLIC_ENABLED', 'no') in ('yes', 'no'),
             'JELLYFIN_PUBLIC_ENABLED must be yes or no')
     require(c.get('JELLYFIN_ACCELERATION', 'no') in ('yes', 'no'), 'JELLYFIN_ACCELERATION must be yes or no')
@@ -209,6 +210,9 @@ def compose(c, stack, *args, dry=False, capture=False, stdin_text=None):
         override = {'infrastructure': 'proxy-address.yaml', 'media': 'proxy-trust.yaml'}.get(stack)
         if override:
             cmd += ['-f', ROOT / 'stacks' / stack / override]
+    require(c.get('FILES_MEDIA_READONLY', 'no') in ('yes', 'no'), 'FILES_MEDIA_READONLY must be yes or no')
+    if stack == 'storage' and c.get('FILES_MEDIA_READONLY', 'no') == 'yes':
+        cmd += ['-f', ROOT / 'stacks/storage/media-readonly.yaml']
     if stack == 'media' and c.get('JELLYFIN_ACCELERATION', 'no') == 'yes':
         require(re.fullmatch(r'/dev/dri/renderD[0-9]+', c.get('DRI_PATH', '')) and c.get('RENDER_GID', '').isdigit(),
                 'Configure the reviewed single render node and group first')
@@ -391,6 +395,12 @@ def render(c):
                  {'path':'/srv/shared','name':'Shared','config':{'defaultEnabled':False}}]},
              'auth':{'methods':{'password':{'enabled':True,'signup':False,'minLength':14},
                                 'oidc':{'enabled':False}}}}
+    require(c.get('FILES_MEDIA_READONLY', 'no') in ('yes', 'no'), 'FILES_MEDIA_READONLY must be yes or no')
+    if c.get('FILES_MEDIA_READONLY', 'no') == 'yes':
+        files['server']['sources'] += [
+            {'path': '/srv/media', 'name': 'Media', 'config': {'defaultEnabled': False}},
+            {'path': '/srv/downloads', 'name': 'Downloads', 'config': {'defaultEnabled': False}},
+        ]
     oidc=Path(c['SECRETS_ROOT'])/'files-oidc.json'
     if (Path(c['SECRETS_ROOT'])/'files-bootstrap.json').exists():
         from files_setup import bootstrap_credentials
@@ -425,6 +435,8 @@ def gates(c, stack):
     addr=ipaddress.ip_address(c['LAN_IP'])
     require(addr.version==4 and addr.is_private and not addr.is_loopback and not addr.is_link_local,'LAN_IP must be a private LAN IPv4 address')
     need_secrets(c,stack)
+    if stack == 'storage' and c.get('FILES_MEDIA_READONLY', 'no') == 'yes':
+        check_media(c)
     if stack in ('media','storage','ai','management'):
         if stack=='media':
             check_media(c)
@@ -643,7 +655,7 @@ def backup(c,dry=False,check=False,prune=False,init=False):
         for n,services in active.items():
             if not services: continue
             try:
-                if n=='media': check_media(c)
+                if n=='media' or (n=='storage' and c.get('FILES_MEDIA_READONLY', 'no') == 'yes'): check_media(c)
                 if n in ('storage','management','ai'): mounted(c['DATA_ROOT'],c['DATA_UUID'])
                 compose(c,n,'start','--wait','--wait-timeout',timeout,*services,dry=dry)
             except (OSError,ValueError,SafetyError,subprocess.CalledProcessError) as exc:

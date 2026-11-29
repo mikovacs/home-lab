@@ -159,6 +159,9 @@ def _check(temporary):
     assert overlay['services']['files']['depends_on']['mount-guard']['condition']=='service_completed_successfully'
     assert overlay['services']['files']['depends_on']['data-guard']['condition']=='service_completed_successfully'
     assert overlay['services']['mount-guard']['network_mode']=='none'
+    for target in ('/srv/media', '/srv/downloads'):
+        volume = next(v for v in overlay['services']['files']['volumes'] if v['target'] == target)
+        assert volume['read_only'] and volume['bind']['create_host_path'] is False
     assert any(v['target']=='/expected-device' and v['source'].endswith('/'+c['MEDIA_UUID'])
                for v in overlay['services']['mount-guard']['volumes'])
     secret_dir=Path(temporary)/'absent-secrets';secret_dir.mkdir()

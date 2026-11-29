@@ -480,7 +480,7 @@ class IdentityAPITests(unittest.TestCase):
             return data or {}
         client.listing.side_effect = listing; client.request.side_effect = request
         groups = api.authentik(client, 'lab.test')
-        self.assertEqual(len(groups), 6)
+        self.assertEqual(set(groups), set(__import__('identity_users').GROUPS))
         providers = [data for method, path, data in calls if path == '/providers/proxy/']
         self.assertEqual(len(providers), 10)
         self.assertTrue(all(p['mode'] == 'forward_single' and p['skip_path_regex'] == '' for p in providers))
@@ -489,7 +489,9 @@ class IdentityAPITests(unittest.TestCase):
         monitor = next(p for p in providers if p['external_host'] == 'https://monitor.lab.test')
         self.assertFalse(monitor['intercept_header_auth'])
         self.assertEqual([b['group'] for b in bindings if b['target'] == 'homelab-monitor'],
-                         ['homelab-admins'])
+                         ['homelab-admins', 'monitor-users'])
+        self.assertEqual([b['group'] for b in bindings if b['target'] == 'homelab-radarr'],
+                         ['homelab-admins', 'radarr-users'])
         self.assertIn(('PATCH', '/stages/authenticator/validate/mfa/', {'not_configured_action': 'configure', 'configuration_stages': ['totp-enrollment'], 'device_classes': ['totp', 'webauthn', 'static']}), calls)
         self.assertIn(('PATCH', '/core/users/1/', {'groups': ['builtin-admins', 'homelab-admins']}), calls)
         outpost = next(data for method, path, data in calls if path == '/outposts/instances/embedded/')

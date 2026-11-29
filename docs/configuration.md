@@ -20,6 +20,7 @@ The low-level `make init` command creates missing configuration for manual setup
 | REPO_ROOT, APPDATA_ROOT, SECRETS_ROOT, RUNTIME_ROOT | Separate absolute canonical paths on primary drive; no overlap or symlink roots |
 | DATA_ROOT, DATA_UUID | Freshly prepared secondary ext4 filesystem mount and discovered UUID |
 | MEDIA_ROOT, MEDIA_UUID | Existing external ext4 mount and UUID; /mnt/plex-media by default |
+| FILES_MEDIA_READONLY | Default no; installer f > media enables read-only Media/Downloads sources, both UUID guards and both storage mount dependencies |
 | PUID, PGID | Numeric service IDs chosen to match retained media access; never automatically repermission media |
 | MEDIA_USER, MEDIA_GROUP | Names used only when creating missing numeric service identities; collisions fail safely |
 | DOMAIN, LAN_IP, LAN_INTERFACE, LAN_CIDR | Real domain/zone, server IPv4, physical NIC, router subnet |

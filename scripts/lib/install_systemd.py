@@ -27,6 +27,9 @@ def install_units(c, *, target=Path('/etc/systemd/system'), dry=False):
         if relative.suffix == '.conf' and destination.exists():
             h.require(destination.read_text().startswith('# Managed by HomeLab:'),
                       f'Existing unmanaged Docker drop-in; review without overwriting: {destination}')
+        if relative.name == 'homelab-storage.service' and c.get('FILES_MEDIA_READONLY', 'no') == 'yes':
+            content = content.replace('BindsTo=@DATA_MOUNT@', 'BindsTo=@DATA_MOUNT@ @MEDIA_MOUNT@')
+            content = content.replace('RequiresMountsFor=@DATA_ROOT@', 'RequiresMountsFor=@DATA_ROOT@ @MEDIA_ROOT@')
         for key, value in values.items():
             content = content.replace('@' + key + '@', value)
         if '[Service]' in content and relative.suffix != '.conf':

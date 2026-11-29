@@ -31,7 +31,9 @@ def main():
     owner = secrets.token_urlsafe(24); viewer = secrets.token_urlsafe(24)
     settings = {'http': {'port': 8080}, 'server': {'cacheDir': '/home/filebrowser/data/tmp', 'sources': [
         {'path': '/srv/personal', 'name': 'Personal', 'config': {'defaultEnabled': False}},
-        {'path': '/srv/shared', 'name': 'Shared', 'config': {'defaultEnabled': False}}]},
+        {'path': '/srv/shared', 'name': 'Shared', 'config': {'defaultEnabled': False}},
+        {'path': '/srv/media', 'name': 'Media', 'config': {'defaultEnabled': False}},
+        {'path': '/srv/downloads', 'name': 'Downloads', 'config': {'defaultEnabled': False}}]},
         'auth': {'methods': {'password': {'enabled': True, 'signup': False, 'adminUsername': 'owner', 'adminPassword': owner}}}}
     with tempfile.TemporaryDirectory(prefix=name) as temporary:
         base = Path(temporary).resolve(); (base / 'shared/team').mkdir(parents=True); (base / 'shared/private').mkdir()
@@ -59,7 +61,7 @@ def main():
             raise AssertionError('Native owner login timed out')
         try:
             initialization = 'import os,json\nfrom pathlib import Path\n'
-            initialization += "paths=['/home/filebrowser/data','/srv/personal','/srv/shared','/srv/shared/team','/srv/shared/private']\n"
+            initialization += "paths=['/home/filebrowser/data','/srv/personal','/srv/shared','/srv/shared/team','/srv/shared/private','/srv/media','/srv/downloads']\n"
             initialization += 'for p in paths: Path(p).mkdir(parents=True,exist_ok=True)\n'
             initialization += 'p=Path("/home/filebrowser/data/config.yaml")\np.write_text(' + repr(json.dumps(settings)) + ')\np.chmod(0o600)\nos.chown(p,1000,1000)\n'
             initialization += 'for p in paths: os.chown(p,1000,1000)\n'
@@ -85,6 +87,11 @@ def main():
                 user = f.FilesAPI(c); user.login('reader', viewer)
                 # Resource paths are relative to the user's scoped root, not the source root.
                 f.probe(user, 'Shared', '/', '/../private')
+                for source in ('Personal', 'Media', 'Downloads'):
+                    assert isinstance(api.request('GET', '/resources', query={'source': source, 'path': '/'}), dict)
+                    try: user.request('GET', '/resources', query={'source': source, 'path': '/'})
+                    except f.NativeHTTPError as error: assert error.status in (403, 404)
+                    else: raise AssertionError('Normal user unexpectedly sees ' + source)
                 user.logout(); api.logout()
             print('PASS: isolated native FileBrowser owner, scoped user, lost-write recovery, recreation and allowed/denied directory access.')
         except Exception as error:

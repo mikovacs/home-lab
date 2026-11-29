@@ -125,6 +125,15 @@ def resend(sender, recipient, key):
             'resendToEmail': recipient, 'resendFromName': 'HomeLab', 'isDefault': False, 'applyExisting': False}
 
 
+def icloud(sender, recipient, username, password):
+    from mail_setup import settings, address
+    settings(username, sender, password); address(recipient)
+    return {'name': 'HomeLab iCloud', 'type': 'smtp', 'smtpHost': 'smtp.mail.me.com',
+            'smtpPort': 587, 'smtpSecure': False, 'smtpIgnoreTLSError': False,
+            'smtpUsername': username, 'smtpPassword': password, 'smtpFrom': sender,
+            'smtpTo': recipient, 'isDefault': False, 'applyExisting': False}
+
+
 def notification_plan(api, desired, ids):
     inventory = api.snapshot()
     h.require(ids and set(ids) <= {x['id'] for x in inventory['monitors'].values()}, 'Select existing monitors only')
@@ -136,7 +145,7 @@ def notification_plan(api, desired, ids):
     existing = rows[0] if rows else None
     if existing:
         config = json.loads(existing['config'])
-        h.require(all(config.get(k) == v for k, v in desired.items()), 'Existing Resend notification conflicts; no credential rotation')
+        h.require(all(config.get(k) == v for k, v in desired.items()), 'Existing notification conflicts; no credential rotation')
     return inventory, existing
 
 

@@ -373,6 +373,15 @@ class SafetyTests(unittest.TestCase):
             with self.assertRaises(h.SafetyError):h.backup(self.c,dry=True)
         self.assertFalse(any(n=='media' and args[0]=='start' for n,args in calls))
         self.assertIn(('monitoring',('start','--wait','--wait-timeout','600','kuma')),calls)
+        calls.clear(); self.c['FILES_MEDIA_READONLY'] = 'yes'
+        def files_compose(c, n, *args, **kwargs):
+            calls.append((n, args))
+            return 'files\n' if n == 'storage' and args[0] == 'ps' else ''
+        with patch.object(h, 'mounted'), patch.object(h, 'compose', side_effect=files_compose), \
+             patch.object(h, 'check_media', side_effect=h.SafetyError('unplugged')), \
+             contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(h.SafetyError): h.backup(self.c, dry=True)
+        self.assertFalse(any(n == 'storage' and args[0] == 'start' for n, args in calls))
 
     def test_rendered_routes_preserve_access_boundaries(self):
         runtime=Path(self.c['RUNTIME_ROOT'])
@@ -397,6 +406,24 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual((runtime/'files.yaml').stat().st_mode & 0o777,0o600)
         self.assertTrue(all(not source['config']['defaultEnabled'] for source in
                             json.loads((runtime/'files.yaml').read_text())['server']['sources']))
+
+    def test_files_optional_media_sources_are_guarded_and_not_default_grants(self):
+        runtime = Path(self.c['RUNTIME_ROOT'])
+        for sub in ('traefik', 'homepage'): (runtime / sub).mkdir(parents=True)
+        self.c['FILES_MEDIA_READONLY'] = 'yes'
+        h.render(self.c)
+        sources = json.loads((runtime / 'files.yaml').read_text())['server']['sources']
+        self.assertEqual({x['name'] for x in sources}, {'Personal', 'Shared', 'Media', 'Downloads'})
+        self.assertTrue(all(x['config']['defaultEnabled'] is False for x in sources))
+        with patch.object(h, 'run') as run:
+            h.compose(self.c, 'storage', 'config', '--quiet')
+        self.assertIn(h.ROOT / 'stacks/storage/media-readonly.yaml', run.call_args.args[0])
+        with patch.object(h, 'need_secrets'), patch.object(h, 'check_media', side_effect=h.SafetyError('wrong UUID')):
+            with self.assertRaisesRegex(h.SafetyError, 'wrong UUID'): h.gates(self.c, 'storage')
+        self.c['FILES_MEDIA_READONLY'] = 'no'
+        h.render(self.c)
+        sources = json.loads((runtime / 'files.yaml').read_text())['server']['sources']
+        self.assertEqual({x['name'] for x in sources}, {'Personal', 'Shared'})
 
     def test_filebrowser_temporary_password_is_removed_from_render_on_staged_cleanup(self):
         import files_setup
@@ -428,6 +455,15 @@ class SafetyTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):h.backup(self.c)
         self.assertIn(('monitoring',('stop','kuma')),calls)
         self.assertIn(('monitoring',('start','--wait','--wait-timeout','600','kuma')),calls)
+        calls.clear(); self.c['FILES_MEDIA_READONLY'] = 'yes'
+        def files_compose(c, n, *args, **kwargs):
+            calls.append((n, args))
+            return 'files\n' if n == 'storage' and args[0] == 'ps' else ''
+        with patch.object(h, 'mounted'), patch.object(h, 'compose', side_effect=files_compose), \
+             patch.object(h, 'check_media', side_effect=h.SafetyError('unplugged')), \
+             contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(h.SafetyError): h.backup(self.c, dry=True)
+        self.assertFalse(any(n == 'storage' and args[0] == 'start' for n, args in calls))
         self.assertFalse((Path(self.c['RUNTIME_ROOT'])/'backup-status.json').exists())
 
     def test_backup_restart_failure_does_not_publish_success(self):

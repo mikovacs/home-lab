@@ -136,6 +136,16 @@ Expected: fresh native recovery/OIDC login, intended source only and actual acce
 
 On failure, check internal hostname/network reachability, the exact health path, TLS hostname/chain and native service readiness. Do not enable ignored TLS or accepted redirects to turn a failed readiness check green. Successful monitor configuration/readback is not a successful heartbeat.
 
+## icloud Custom-domain sender, recipient and actual delivery
+
+1. Verify the custom-domain sender in iCloud Mail and generate an Apple app-specific password; follow [mail setup](email.md).
+2. Use **e** for Authentik SMTP settings, recreate identity explicitly and send its documented test message.
+3. Use **k > icloud** with the Kuma owner, exact monitor IDs, sender, recipient, full iCloud login and app-specific password through hidden input.
+4. Approve the test email, check inbox delivery, then observe controlled monitor failure and recovery. Verify only the intended monitors have this notification.
+5. If migrating from Resend, remove the old notification assignments only after successful iCloud delivery. Preserve iCloud DNS records during reinstall cleanup.
+
+Expected: correct custom-domain From address, working identity email flow and selected monitor alerts. SMTP acceptance alone does not prove inbox delivery. Existing per-stage SMTP settings may override Authentik global settings.
+
 ## resend Verified sender, recipient and actual delivery
 
 1. In your own Resend account, add the sender domain under **Domains**. Copy its required verification records into the authoritative DNS zone exactly as shown. Do not overwrite conflicting SPF/DKIM/DMARC records blindly; reconcile existing mail configuration first.

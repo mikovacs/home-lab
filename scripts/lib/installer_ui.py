@@ -5,6 +5,8 @@ import sys
 import textwrap
 
 TOOLS = [
+    ('u', 'Named users and explicit application access groups', 'identity provisioned'),
+    ('e', 'iCloud custom-domain outgoing mail for Authentik', 'private secrets prepared'),
     ('w', 'Ordered onboarding with saved progress and manual procedures', 'selected applications started'),
     ('f', 'FileBrowser bootstrap cleanup and user source scopes', 'storage running; native admin'),
     ('j', 'Jellyfin owner, libraries, viewer policy and LAN/proxy', 'media running'),
@@ -13,7 +15,7 @@ TOOLS = [
     ('c', 'Bazarr / Jellyfin settings and verified acceleration', 'selected application running'),
     ('o', 'Restricted native OIDC providers', 'identity ready'),
     ('i', 'AI budget, owner bootstrap, persistent OIDC and model test', 'AI explicitly selected'),
-    ('k', 'Kuma owner, monitors and selected Resend notifications', 'monitoring running'),
+    ('k', 'Kuma owner, monitors and selected iCloud/Resend notifications', 'monitoring running'),
     ('b', 'Version-matched Beszel host agent', 'monitoring prepared'),
     ('t', 'Tailscale server-only route and administrator sources', 'server enrolled'),
     ('r', 'Review Radarr OIDC single-proxy trust', 'Traefik and Radarr running'),
