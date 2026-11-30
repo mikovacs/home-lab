@@ -244,10 +244,9 @@ If mount identity or decryption fails, stop dependent applications and retain th
 
 Expected: selected, configured, started, native verified and manually confirmed remain distinct. A historical guide checkbox or healthy container never authorizes unfinished public onboarding.
 
-## family Pinn owner and household acceptance
+## family Yuvomi owner and household acceptance
 
-1. Complete the installer identity and local DNS step. On your home network open `https://family.DOMAIN`, substituting your service domain. Sign in to Authentik with the named administrator in `homelab-admins`.
-2. Select **Log in as main admin** in Pinn. The initial password on a new instance is `Admin`. Immediately choose a unique password and store it in your password manager. Create a family and a profile for each person.
-3. Now grant the intended users the `family-users` group in installer menu **u**. In a fresh browser check one allowed and one denied account. Have a member add a shopping item and verify it appears on a second device. Authentik controls access to the site. Pinn manages each household's profiles and permissions.
-4. For VPN-free access, create an ordinary Pinn member profile for each person (including a separate profile for an administrator's everyday use). Confirm Pinn under installer menu **a**. Complete tunnel credentials in step 9. In step 10 select `auth,family`, adding any other hostnames you want to keep. Test `https://family.DOMAIN` on mobile data with Wi-Fi and VPN off: sign in through Authentik, select the family and member, then open the calendar and update a shared list. Verify that an unauthorized Authentik user, Pinn admin login and the PocketBase dashboard are denied. The member address exposes shared areas, calendars and basic tasks. For administration and the full feature set use `https://family.DOMAIN` on the LAN or through Tailscale.
-5. Enable `homelab-family.service` after local acceptance. Select the `family-health` monitor in Uptime Kuma. After a restart verify that the list remains. Run a Restic backup, restore to a new staging directory, run SQLite integrity verification and check the items in a separate test instance.
+1. From the LAN complete initial setup at `https://yuvomi.DOMAIN` and store the local administrator password. Keep publication disabled until setup is complete.
+2. In installer **u** assign each intended SSO user to `family-users`. Use **o → yuvomi** for the confidential provider. Create individual household members in Yuvomi. Have each sign in locally and link under **Settings → Account → Single sign-on**.
+3. In separate fresh sessions test an allowed member with Authentik MFA, an excluded user, an unprovisioned group member and the local recovery administrator. Check event visibility with a second member.
+4. Test calendar sync, push, restart and staged restore using [the family guide](family.md). Record acceptance in **a**. Optionally publish `auth,yuvomi` in step 10 and repeat the checks on mobile data. Select `yuvomi-health` in Kuma and enable the family unit in step 11.

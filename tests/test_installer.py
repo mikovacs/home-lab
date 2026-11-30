@@ -496,12 +496,12 @@ class IdentityAPITests(unittest.TestCase):
         groups = api.authentik(client, 'lab.test')
         self.assertEqual(set(groups), set(__import__('identity_users').GROUPS))
         providers = [data for method, path, data in calls if path == '/providers/proxy/']
-        self.assertEqual(len(providers), 11)
+        self.assertEqual(len(providers), 10)
         self.assertTrue(all(p['mode'] == 'forward_single' and p['skip_path_regex'] == '' for p in providers))
         bindings = [data for method, path, data in calls if path == '/policies/bindings/']
         self.assertTrue(all(b['enabled'] and b['group'] and not b.get('policy') for b in bindings))
         self.assertEqual([b['group'] for b in bindings if b['target'] == 'homelab-family'],
-                         ['family-users', 'homelab-admins'])
+                         [])
         monitor = next(p for p in providers if p['external_host'] == 'https://monitor.lab.test')
         self.assertFalse(monitor['intercept_header_auth'])
         self.assertEqual([b['group'] for b in bindings if b['target'] == 'homelab-monitor'],
@@ -512,7 +512,7 @@ class IdentityAPITests(unittest.TestCase):
         self.assertIn(('PATCH', '/core/users/1/', {'groups': ['builtin-admins', 'homelab-admins']}), calls)
         outpost = next(data for method, path, data in calls if path == '/outposts/instances/embedded/')
         self.assertEqual(outpost['config']['authentik_host'], 'https://auth.lab.test')
-        self.assertEqual(len(outpost['providers']), 11)
+        self.assertEqual(len(outpost['providers']), 10)
 
 
 if __name__ == '__main__': unittest.main()

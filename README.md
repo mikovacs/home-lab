@@ -1,6 +1,6 @@
 # HomeLab
 
-A home server built on Debian 13 and Docker Compose. It provides Jellyfin and media tools, a browser-based file manager, a dashboard, automation and monitoring. The complete household installation includes Pinn and local AI. You choose which applications to publish through Cloudflare Tunnel.
+A home server built on Debian 13 and Docker Compose. It provides Jellyfin and media tools, a browser-based file manager, a dashboard, automation and monitoring. The complete household installation includes Yuvomi and local AI. You choose which applications to publish through Cloudflare Tunnel.
 
 The Bash entrypoint opens an interactive Python installer. It downloads a published GitHub release, prepares the host and starts your selected services. Settings, passwords and application data stay outside the source directory, so source updates do not replace them.
 
@@ -17,7 +17,7 @@ For a new server with one disk, an additional media disk, or separate data and m
    ```
 
 4. Work through the menu: host settings, Docker, existing storage, credentials, identity/DNS, then applications.
-5. Prepare the [ttyd SSH credentials](docs/remote-access.md#tailscale-and-private-terminal). At application selection, accept **household** to install all application stacks including Pinn, Ollama/Open WebUI and ttyd. This selection includes Bazarr and Dockge.
+5. Prepare the [ttyd SSH credentials](docs/remote-access.md#tailscale-and-private-terminal). Configure the [Yuvomi native provider](docs/family.md) before selecting the family stack. At application selection, accept **household** to install all application stacks including Yuvomi, Ollama/Open WebUI and ttyd. This selection includes Bazarr and Dockge.
 6. Use **u** to create named users and select [application groups](docs/users.md), and **e** for [iCloud custom-domain mail](docs/email.md).
 7. Finish each application's first-login setup and the [installation checks](docs/installation-checks.md). Enable remote access and scheduled backups only when their setup is complete.
 
@@ -39,7 +39,7 @@ Replace `DOMAIN` with your configured domain. These addresses work after the cor
 | Server files | FileBrowser Quantum — `https://files.DOMAIN` |
 | Movies and TV | Jellyfin — `https://jellyfin.DOMAIN`; [library setup](docs/media.md) |
 | Media management | Radarr, Sonarr, Prowlarr and qBittorrent and Bazarr |
-| Family calendar, shopping and chores | [Pinn](docs/family.md) — `family.DOMAIN` at home and away |
+| Family calendar, shopping and chores | [Yuvomi](docs/family.md) — `yuvomi.DOMAIN` at home and away |
 | Accounts and MFA | Authentik — `https://auth.DOMAIN` |
 | Automation | n8n — `https://n8n.DOMAIN` |
 | Availability | Uptime Kuma — `https://status.DOMAIN` |

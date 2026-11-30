@@ -27,7 +27,7 @@ jobs:
         run: make test
       - name: Isolated reverse proxy routing regression
         run: python3 -B tests/runtime_routes.py
-      - name: Isolated Pinn member and administration access
+      - name: Isolated Yuvomi startup, recreation and encrypted restore
         run: python3 -B tests/runtime_family.py
       - name: Shell validation
         run: |

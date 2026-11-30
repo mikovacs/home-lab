@@ -87,4 +87,4 @@ Verify public DNS, sign-in and real playback from mobile data with Wi-Fi and Tai
 
 To withdraw access, remove the router forward first, stop/disable `homelab-jellyfin-ddns.timer`, set `JELLYFIN_PUBLIC_ENABLED=no`, render and reapply the firewall. This removes the public route and new-connection allowance; it does not automatically revert DNS or terminate established streams. Review the saved original record before restoring DNS. The installer's tunnel-disable action only controls Cloudflare Tunnel and does not withdraw this separate direct endpoint.
 
-Publish `auth,family` for [Pinn member access](family.md). Administration uses the same address through local or Tailscale split DNS.
+Publish `auth,yuvomi` for [Yuvomi member access](family.md). The local and tunnel routes use the same native application permissions.

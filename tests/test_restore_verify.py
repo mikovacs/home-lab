@@ -39,6 +39,18 @@ class RestoreVerificationTests(unittest.TestCase):
             (target / 'escape').symlink_to(base)
             with self.assertRaises(h.SafetyError): verify.staged(c, str(target))
 
+    def test_yuvomi_only_refuses_linked_data_and_ignores_unrelated_source_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = Path(temporary).resolve()
+            target = runtime / 'restore/snapshot'
+            data = target / 'srv/apps/yuvomi-data'
+            data.mkdir(parents=True)
+            (target / 'stack-env').symlink_to('/outside')
+            c = {'RUNTIME_ROOT': str(runtime), 'APPDATA_ROOT': '/srv/apps'}
+            self.assertEqual(verify.staged(c, target, True), data)
+            (data / '.secrets').symlink_to('/outside')
+            with self.assertRaises(h.SafetyError): verify.staged(c, target, True)
+
     def test_unknown_nonempty_database_is_not_reported_healthy(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'corrupt.db').write_bytes(b'broken database')

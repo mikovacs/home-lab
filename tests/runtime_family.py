@@ -27,58 +27,32 @@ def main():
         definition = json.loads(raw)
         definition['name'] = name
         definition['networks'] = {'proxy': {'internal': True}}
-        service = definition['services']['family']
+        service = definition['services']['yuvomi']
         service.pop('labels')
-        service['user'] = '1000:1000'
-        service['volumes'] = [v for v in service['volumes'] if v['target'].startswith('/pb_hooks/')] + ['data:/pb_data', 'config:/pinn_konfig']
-        definition['volumes'] = {k: {'driver': 'local', 'driver_opts': {
-            'type': 'tmpfs', 'device': 'tmpfs', 'o': 'uid=1000,gid=1000,mode=0700'}} for k in ('data', 'config')}
+        (root / 'yuvomi-client-secret').write_text(uuid.uuid4().hex)
+        if os.getuid():
+            service['user'] = f'{os.getuid()}:{os.getgid()}'
+        for volume in service['volumes']:
+            directory = Path(volume['source'])
+            directory.mkdir()
+            directory.chmod(0o777)  # All test binds live below a private temporary root.
         compose_file = root / 'compose.json'
         compose_file.write_text(json.dumps(definition))
         command = ['docker', 'compose', '-p', name, '-f', str(compose_file)]
         try:
             subprocess.run(command + ['up', '-d', '--wait', '--wait-timeout', '180'], check=True, env=env)
-            subprocess.run(command + ['exec', '-T', 'family', 'sh', '-ec',
-                                      'test "$(id -u)" = 1000 && test -s /pb_data/data.db'], check=True)
-            def request(host, path, expected, data=None, token=None):
-                args = ['curl', '-sS', '-w', '\n%{http_code}', '-H', 'Host: ' + host]
-                if token:
-                    args.extend(['-H', 'Authorization: ' + token])
-                if data is not None:
-                    args.extend(['-H', 'Content-Type: application/json', '--data', json.dumps(data)])
-                output = subprocess.check_output(command + ['exec', '-T', 'family', *args,
-                    'http://127.0.0.1:3000' + path], text=True)
-                body, status = output.rsplit('\n', 1)
-                if int(status) != expected:
-                    raise AssertionError((path, status, expected))
-                return json.loads(body) if body.startswith('{') else {}
-
-            private = 'family.' + c['DOMAIN']
-            public = 'pinn-members:3000'  # Tunnel backend authority after Traefik
-            login = '/api/pinn/login'
-            owner = {'hauptadmin': True, 'password': 'Admin'}
-            admin = request(private, login, 200, owner)['token']
-            request(public, login, 403, owner)
-            request(public, '/_/', 403)
-            request(public, '/api/pinn/familien', 403, token=admin)
-            family = 'Test'
-            password = uuid.uuid4().hex
-            request(private, '/api/pinn/familien/create', 200,
-                    {'name': family, 'adminName': 'Owner', 'adminPassword': password}, admin)
-            request(public, login, 403, {'familie': family, 'username': 'Owner', 'password': password})
-            request(private, '/api/pinn/users/create', 200,
-                    {'familie': family, 'username': 'Member', 'password': password}, admin)
-            member = request(public, login, 200,
-                             {'familie': family, 'username': 'Member', 'password': password})['token']
-            request(public, '/api/pinn/bereiche', 200, {}, member)
-            item = {'id': 'demo-item', 'name': 'Milk'}
-            request(public, '/api/pinn/bereiche/speichern', 200,
-                    {'bereich': 'einkauf', 'data': {'shoppingItems': [item]}}, member)
-            areas = request(public, '/api/pinn/bereiche', 200, {}, member)['bereiche']
-            shopping = next(area for area in areas if area['name'] == 'einkauf')
-            assert shopping['data']['shoppingItems'][0]['name'] == 'Milk'
-            request(public, '/api/pinn/users/create', 403, {}, member)
-            print('Pinn member login and shared data access passed; private admin login succeeded and public admin operations were denied.')
+            database = root / 'yuvomi-data/yuvomi.db'
+            key = database.parent / '.secrets/DB_ENCRYPTION_KEY'
+            initial_key = key.read_bytes()
+            subprocess.run(command + ['up', '-d', '--force-recreate', '--wait'], check=True, env=env)
+            subprocess.run(command + ['stop'], check=True, env=env)
+            assert key.read_bytes() == initial_key
+            os.environ['HOMELAB_ENV_FILE'] = str(h.ROOT / '.env.example')
+            import restore_verify
+            restore_verify.yuvomi_check(database, c, database.parent)
+        except subprocess.CalledProcessError:
+            subprocess.run(command + ['logs', '--tail', '30', 'yuvomi'], check=False)
+            raise
         finally:
             subprocess.run(command + ['down', '--volumes', '--remove-orphans'], check=True, env=env)
 

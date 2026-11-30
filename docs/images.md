@@ -35,4 +35,4 @@ Review licensing separately for n8n and Open WebUI, hosted service/account terms
 
 Debian packages follow configured security updates. The terminal base is pinned, while apt package versions can advance at rebuild time; rebuild and review it regularly. Image pins and Compose validation do not prove runtime compatibility or absence of vulnerabilities.
 
-Pinn uses the official multi-architecture image pinned to the [1.171.0 release](https://github.com/pinn-shost/pinn/releases/tag/v1.171.0) and its immutable digest. [MIT license](https://github.com/pinn-shost/pinn/blob/v1.171.0/LICENSE).
+Yuvomi uses the official amd64/arm64 image pinned by release and index digest. [Release and MIT license](https://github.com/ulsklyc/yuvomi/tree/v2.97.0).

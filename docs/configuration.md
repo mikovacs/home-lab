@@ -52,4 +52,4 @@ Application addresses use DOMAIN; common addresses are listed in the [README](..
 
 Secrets are individual files in `SECRETS_ROOT`. Generated keys are never overwritten. External files: cloudflare-dns-token, admin-htpasswd, optional tunnel-credentials, {files,radarr,ai}-oidc.json (and protected .pending recovery files), managed webui-bootstrap.env, beszel-agent-key/token, terminal-ssh/{id_ed25519,known_hosts}, restic-env.json, monitor-webhook.json and smart-devices.json. See the respective guides. Never put credentials in .env or tracked YAML.
 
-The household installation includes [Pinn](family.md) at `family.DOMAIN`. It uses the configured appdata filesystem and the LAN and private-access source ranges.
+The household installation includes [Yuvomi](family.md) at `yuvomi.DOMAIN`. It uses the configured appdata filesystem and the LAN and private-access source ranges.

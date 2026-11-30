@@ -67,6 +67,6 @@ Guided onboarding is defined in `onboarding_flow.py`; its manual procedures are 
 
 A full host-installation acceptance run requires a disposable Debian 13 VM with its own pre-created ext4 test disks and console access. Formatting remains manual. Use no production DNS tokens, tracker accounts, secrets or media. Snapshot the prepared OS, install the source with external test configuration, interrupt/resume each phase, reboot the VM and verify systemd/UUID gates. Host/provider boundaries in the standard tests remain mocked; Docker recreation tests are not proof of a Debian boot. Do not report a VM drill as passed unless it was actually run.
 
-Run `python3 -B tests/runtime_family.py` to exercise the pinned Pinn image with an isolated Compose network and temporary volumes.
+Run `python3 -B tests/runtime_family.py` to exercise the pinned Yuvomi image with an isolated Compose network and temporary volumes.
 
 Named Authentik users and explicit managed membership are reconciled by `identity_users.py` through installer **u**. Creation stays disabled until password setup succeeds; existing credentials and unrelated groups are retained. `mail_setup.py` writes private iCloud SMTP settings through **e**; Kuma SMTP uses the existing reviewed notification adapter. Optional Files media sources are selected by `FILES_MEDIA_READONLY` and require both UUID guards and systemd mount dependencies.

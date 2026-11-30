@@ -90,7 +90,7 @@ def hash_authentik_password(c, password):
                        capture=True, stdin_text=password + '\n')
     hashes = [line.strip() for line in output.splitlines()
               if line.strip().startswith(('pbkdf2_sha256$', 'argon2$', 'bcrypt_sha256$', 'scrypt$'))]
-    h.require(len(hashes) == 1 and "'" not in hashes[0], 'Pinned Authentik image did not produce one supported password hash')
+    h.require(len(hashes) == 1 and "'" not in hashes[0], 'Yuvomied Authentik image did not produce one supported password hash')
     return hashes[0]
 
 
@@ -458,7 +458,7 @@ class Wizard:
     def applications(self):
         self.require_step('identity')
         selected = self.state.get('selected', [])
-        print('The complete household includes Pinn, Ollama/Open WebUI, Bazarr, Dockge and ttyd.')
+        print('The complete household includes Yuvomi, Ollama/Open WebUI, Bazarr, Dockge and ttyd.')
         print('For ttyd, prepare the dedicated SSH key and pinned known_hosts as described in docs/remote-access.md.')
         choices = prompt('Stacks to start (household for all, or comma-separated for maintenance: ' +
                          ','.join(APP_STACKS) + ')', ','.join(selected) or 'household')
@@ -673,7 +673,7 @@ class Wizard:
         api = JsonAPI('http://127.0.0.1:9000/api/v3', secret('Authentik administrator API token (session only)'))
         for name, description in identity_users.GROUPS.items(): print(name + ': ' + description)
         print('Repeat this tool for each user. Selected managed groups replace the previous selection; other groups are retained.')
-        print('Radarr native OIDC still permits one selected email (o > radarr). Pinn household roles and Files scopes are separate.')
+        print('Radarr native OIDC still permits one selected email (o > radarr). Yuvomi household roles and Files scopes are separate.')
         username = prompt('Exact username to create or update')
         email = prompt('Exact user email')
         groups = [x.strip() for x in prompt('Managed groups, comma separated (none to remove all managed access)').split(',') if x.strip()]
@@ -692,7 +692,7 @@ class Wizard:
         import native_oidc
         self.require_step('identity')
         c = self.c()
-        app = app or prompt('Native OIDC application: files, radarr, ai', validate=lambda x: x in native_oidc.APPS)
+        app = app or prompt('Native OIDC application: files, radarr, ai, yuvomi', validate=lambda x: x in native_oidc.APPS)
         api = JsonAPI('http://127.0.0.1:9000/api/v3', secret('Authentik administrator API token (session only)'))
         for row in api.listing('/crypto/certificatekeypairs/'):
             print('Signing key:', row['pk'], row.get('name', ''))
@@ -703,6 +703,17 @@ class Wizard:
         print('Native application:', reviewed.slug)
         for uri in reviewed.desired['redirect_uris']: print(uri['redirect_uri_type'] + ':', uri['url'])
         print('Allowed principal IDs:', reviewed.principals)
+        if app == 'yuvomi':
+            import radarr_proxy
+            if not c.get('TRAEFIK_PROXY_IP'):
+                if (Path(c['APPDATA_ROOT']) / 'radarr/config.xml').exists():
+                    address = radarr_proxy.inspect(c)['address']
+                else:
+                    address = radarr_proxy.inspect_proxy(c)
+                print('Observed managed Traefik IPv4:', address)
+                if not yes('Record this address for the managed Traefik and media overrides?'): return
+                c['TRAEFIK_PROXY_IP'] = address
+                print('Recreate infrastructure with the managed controller before starting Yuvomi.')
         path = Path(c['SECRETS_ROOT']) / (app + '-oidc.json')
         source = path if path.exists() else path.with_name(path.name + '.pending')
         if reviewed.provider and not source.exists():
@@ -712,11 +723,17 @@ class Wizard:
             client = native_oidc.credentials(source)
         question = 'Create/reuse this confidential provider and restricted bindings, keeping ForwardAuth unchanged?'
         if not yes(question): return
-        target = {'files': 'files', 'radarr': 'radarr', 'ai': 'open-webui'}[app]
+        target = {'files': 'files', 'radarr': 'radarr', 'ai': 'open-webui', 'yuvomi': 'yuvomi'}[app]
         onboarding.record(self.state, target, 'configured', False); self.save()
         issuer = native_oidc.apply(api, c['DOMAIN'], app, signing_key, email, reviewed, path, client, username)
         print('Protected native credentials saved. Issuer:', issuer)
-        if app == 'files':
+        if app == 'yuvomi':
+            secret_file = path.with_name('yuvomi-client-secret')
+            h.atomic(secret_file, client['clientSecret'] + '\n', 0o600)
+            os.chown(secret_file, 1000, 1000)
+            c['YUVOMI_OIDC_CLIENT_ID'] = client['clientId']
+            save_environment(self.environment, c)
+        elif app == 'files':
             self.controller('render')
             print('Redeploy storage to load native OIDC, then test recovery login and actual folder permissions.')
         elif app == 'radarr':
@@ -925,7 +942,7 @@ class Wizard:
         c = self.c()
         target = prompt('Existing staged restore directory below ' + c['RUNTIME_ROOT'] + '/restore')
         root = restore_verify.staged(c, target)
-        count = restore_verify.sqlite_check(root)
+        count = restore_verify.sqlite_check(root, c)
         if count:
             self.mark('restore-sqlite-checked')
         for database in ('authentik', 'n8n'):
@@ -1227,11 +1244,11 @@ class Wizard:
         h.require(all(REMOTE[name] in deployed for name in names), 'Start and configure each selected app stack first')
         h.require('bazarr' not in names or 'bazarr' in h.configured_profiles(c), 'Enable Bazarr before publication')
         native_names = {'home': 'homepage', 'torrent': 'qbittorrent', 'ai': 'open-webui',
-                        'status': 'uptime-kuma', 'hooks': 'n8n', 'family': 'pinn'}
+                        'status': 'uptime-kuma', 'hooks': 'n8n', 'yuvomi': 'yuvomi'}
         h.require(all(name == 'auth' or onboarding.ok(self.state, native_names.get(name, name), 'confirmed')
                       for name in names), 'Confirm local acceptance for each published application using menu a first')
-        if 'family' in names:
-            print('Use family.DOMAIN everywhere. Tunnel access is for members; administration requires LAN or Tailscale.')
+        if 'yuvomi' in names:
+            print('Use yuvomi.DOMAIN everywhere. Confirm native permissions and local recovery login before publishing.')
         if 'hooks' in names:
             h.require(yes('Does every published production webhook enforce a secret header/signature, without interactive Cloudflare Access challenges?'),
                       'Authenticated workflow setup is required before publishing hooks')

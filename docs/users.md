@@ -16,10 +16,10 @@ New accounts remain disabled without group access until their initial password i
 | `monitor-users` | Beszel proxy on the private network; native account remains separate |
 | `automation-users` | n8n proxy; native Community account remains separate |
 | `ai-users` | Open WebUI proxy/native OIDC; requires explicit AI activation |
-| `family-users` | Pinn ForwardAuth; household invitation and role are managed inside Pinn |
+| `family-users` | Yuvomi native OIDC; household invitation and role are managed inside Yuvomi |
 | `media-users` | Reserved legacy group; grants no application access |
 
-For a named HomeLab owner such as `mikovacs`, choose `homelab-admins`. This group is deliberately not an Authentik superuser group and does not grant SSH, Dockge/basic-auth credentials or native application ownership. Keep `akadmin` as the separate identity recovery administrator. For a family member who needs only Pinn, choose `family-users`. For Files and Pinn together, choose `homelab-users,family-users`, then configure their Files scope and household membership. Do not grant `homelab-admins` just to fix a single application login.
+For a named HomeLab owner such as `mikovacs`, choose `homelab-admins`. This group is deliberately not an Authentik superuser group and does not grant SSH, Dockge/basic-auth credentials or native application ownership. Keep `akadmin` as the separate identity recovery administrator. For a family member who needs only Yuvomi, choose `family-users`. For Files and Yuvomi together, choose `homelab-users,family-users`, then configure their Files scope and household membership. Do not grant `homelab-admins` just to fix a single application login.
 
 New installations receive the application-specific groups during step 7. Existing installations must rerun identity provisioning to add the new empty groups and bindings before **u** can use them. Existing users gain no new memberships automatically. Unexpected bindings still block reconciliation. Do not edit an immutable installed release in place; update through the release workflow first.
 
@@ -28,10 +28,10 @@ New installations receive the application-specific groups during step 7. Existin
 1. Choose a unique username and stable email. Native applications may link accounts by email or identity subject; changing email or rebuilding Authentik can create a new native identity.
 2. Use **u** and select only required groups. Keep a private access roster in your password manager: username, email, groups, native accounts and recovery owner. Passwords never belong in the roster file or Git.
 3. Sign in to Authentik, enroll MFA and retain recovery material. Deliver initial credentials privately; users should change their initial password.
-4. Configure native access: **o** providers, **f > scopes** for normal Files users, **j > new-viewer** for Jellyfin, and a Pinn household profile. Authentik membership alone does not create Jellyfin or n8n accounts or assign a Pinn household.
+4. Configure native access: **o** providers, **f > scopes** for normal Files users, **j > new-viewer** for Jellyfin, and a Yuvomi household profile. Authentik membership alone does not create Jellyfin or n8n accounts or assign a Yuvomi household.
 5. Test each intended application and at least one denied application in fresh browser sessions. Radarr has two gates: `homelab-radarr` proxy and `radarr-oidc` native login. Its configured native OIDC supports one selected user, not every member of `radarr-users`.
 6. When withdrawing access, remove groups with **u**, then revoke existing Authentik sessions and native sessions/tokens in their respective applications. Review native passwords, mobile/DAV/display tokens, shared links and API keys too. Removing an SSO group does not revoke an already-issued native session or recovery login.
 
 The catalog lists the repository's supported groups. For a custom group, create it without superuser status or parent groups and review every intended application binding separately. It grants no access by its name alone. The installer retains unrelated memberships and rejects unexpected managed application bindings; use the supported catalog unless deliberately maintaining custom policies.
 
-See [authentication](authentication.md), [Files access](storage.md), [Pinn membership](family.md) and [mail setup](email.md).
+See [authentication](authentication.md), [Files access](storage.md), [Yuvomi membership](family.md) and [mail setup](email.md).

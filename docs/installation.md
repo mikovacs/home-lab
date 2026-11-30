@@ -41,7 +41,7 @@ Press **n** to start a fresh household installation or resume the first unfinish
 | 5. Credentials | Verify Cloudflare zone/DNS token; collect private dashboard, Authentik and AdGuard credentials |
 | 6. Foundation | Check prerequisites and start infrastructure/identity |
 | 7. Identity/DNS | Provision AdGuard and Authentik; confirm MFA, access denials and router DNS setup |
-| 8. Applications | Prepare the dedicated ttyd SSH credentials, accept the full household installation (including AI and Pinn), then complete native account and media onboarding |
+| 8. Applications | Configure the [Yuvomi provider and proxy address](family.md), prepare ttyd SSH credentials, accept the full household installation (including AI and Yuvomi), then complete native account and media onboarding |
 | 9. Tunnel | Create or verify locally managed tunnel credentials; optional for local-only operation |
 | 10. Publication | Select exact hostnames, verify origin TLS, create DNS CNAMEs and start the tunnel |
 | 11. Operations | Initialize/check backups; install units and explicitly select firewall, timers and boot services |

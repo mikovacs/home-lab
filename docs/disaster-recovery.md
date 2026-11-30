@@ -22,11 +22,14 @@ Installer **v** runs these checks interactively and records each completed check
 
 ```sh
 python3 scripts/lib/restore_verify.py --target STAGED_TARGET
+python3 scripts/lib/restore_verify.py --target STAGED_TARGET --yuvomi
 python3 scripts/lib/restore_verify.py --target STAGED_TARGET --postgres authentik
 python3 scripts/lib/restore_verify.py --target STAGED_TARGET --postgres n8n
 ```
 
 The first command discovers SQLite headers, copies each database and any WAL/SHM companions into a private temporary directory, and runs `PRAGMA integrity_check` there. Staged originals are never opened for writing. A count of zero is not evidence that an expected SQLite application was backed up; compare the count and staged inventory with your selected apps. Symlinks and non-SQLite files with database extensions require manual review.
+
+The Yuvomi-only command checks the encrypted database and its staged key using the pinned application image on an isolated copy. Use it when unrelated application formats or restored source symlinks require separate review.
 
 Each explicit PostgreSQL command imports the expected staged logical dump into a uniquely named disposable container using the current release's pinned PostgreSQL image. Use the matching recovered release. It publishes no ports, has no network or host-data binds, drops capabilities, runs as UID 70, and uses temporary memory-backed storage. It checks public tables and TCP password login, including rejection of an incorrect password, then removes only its labelled container. Credentials are generated in a private temporary file, never command arguments. A full import is limited to 1 GiB container memory and 768 MiB database storage; a larger database needs a separately reviewed isolated drill with a larger budget, not a production destination.
 

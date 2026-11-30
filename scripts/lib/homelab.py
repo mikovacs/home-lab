@@ -28,14 +28,14 @@ from mount_guard import DEFAULT_LAYOUT, media_layout, required_dirs
 MEDIA_DIRS = required_dirs({})
 SECRET_NAMES = ('authentik-db-password', 'authentik-secret-key', 'n8n-db-password',
                 'n8n-encryption-key', 'webui-secret-key', 'restic-password')
-STACK_SECRETS = {'infrastructure': ('cloudflare-dns-token', 'admin-htpasswd'),
+STACK_SECRETS = {'family': ('yuvomi-client-secret',), 'infrastructure': ('cloudflare-dns-token', 'admin-htpasswd'),
                  'identity': ('authentik-db-password', 'authentik-secret-key'),
                  'automation': ('n8n-db-password', 'n8n-encryption-key'),
                  'ai': ('webui-secret-key',), 'remote-access': ('admin-htpasswd',),
                  'monitoring': ('admin-htpasswd',)}
 APPS = {'traefik': 0, 'adguard-conf': 0, 'adguard-work': 0,
         'authentik-postgres': 70, 'authentik-data': 1000, 'authentik-templates': 1000,
-        'pinn-data': None, 'pinn-config': None, 'n8n-postgres': 70, 'n8n': 1000, 'radarr': None, 'sonarr': None,
+        'yuvomi-data': 1000, 'yuvomi-documents': 1000, 'yuvomi-modules': 1000, 'yuvomi-backups': 1000, 'n8n-postgres': 70, 'n8n': 1000, 'radarr': None, 'sonarr': None,
         'prowlarr': None, 'qbittorrent': None, 'bazarr': None, 'jellyfin': None, 'files': None,
         'kuma': 0, 'beszel': 0, 'homepage': None, 'dockge': 0, 'webui': 0}
 
@@ -48,7 +48,7 @@ class TunnelRoute(NamedTuple):
 
 TUNNEL_ROUTES = {
     'auth': TunnelRoute('identity', 'http://server:9000', False),
-    'family': TunnelRoute('family', 'http://pinn-members:3000', True),
+    'yuvomi': TunnelRoute('family', 'http://yuvomi:3000', False),
     'home': TunnelRoute('management', 'http://homepage:3000', True),
     'files': TunnelRoute('storage', 'http://files:8080', False),
     'radarr': TunnelRoute('media', 'http://radarr:7878', True),
@@ -332,7 +332,7 @@ def prepare(c, dry=False):
     for name, uid in APPS.items():
         mkdir_new(Path(c['APPDATA_ROOT'])/name, int(c['PUID']) if uid is None else uid,
                   int(c['PGID']) if uid is None else uid,
-                  mode=0o700 if name.startswith('pinn-') else 0o750)
+                  mode=0o700 if name.startswith('yuvomi-') else 0o750)
     for sub in ('traefik','beszel','homepage','dumps','restore'):
         mkdir_new(Path(c['RUNTIME_ROOT'])/sub, int(c['PUID']) if sub=='homepage' else 0,
                   int(c['PGID']) if sub=='homepage' else 0, 0o755 if sub in ('traefik','beszel','homepage') else 0o700)
@@ -420,7 +420,7 @@ def render(c):
         dynamic['http']['services']['jellyfin-public'] = {
             'loadBalancer': {'servers': [{'url': 'http://jellyfin:8096'}]}}
     remote = [x.strip() for x in c['REMOTE_APPS'].split(',') if x.strip()]
-    require('family' not in remote or 'auth' in remote, 'Pinn requires the auth route')
+    require('yuvomi' not in remote or 'auth' in remote, 'Yuvomi requires the auth route')
     require('bazarr' not in remote or ('bazarr' in configured_profiles(c) and 'auth' in remote),
             'Remote Bazarr requires its profile and auth route')
     require(len(remote)==len(set(remote)), 'Duplicate remote application')
@@ -432,15 +432,10 @@ def render(c):
         mids = ['sso@file'] if route.forward_auth else []
         host = name+'.'+c['DOMAIN']
         rule = 'Host(`'+host+'`)'
-        if name == 'family':
-            mids = ['beszel-sso@file']
         if name=='hooks':
             rule += ' && PathPrefix(`/webhook/`)'
         dynamic['http']['routers']['remote-'+name] = {'entryPoints':['tunnel'],'rule':rule,'service':'remote-'+name,'tls':{},'middlewares':['headers@file']+mids}
         dynamic['http']['services']['remote-'+name] = {'loadBalancer':{'servers':[{'url':route.origin}]}}
-        if name == 'family':
-            # Only the private router preserves family.DOMAIN at the Pinn origin.
-            dynamic['http']['services']['remote-family']['loadBalancer']['passHostHeader'] = False
         ingress.append({'hostname':host,'service':'https://traefik:8443','originRequest':{'originServerName':host,'httpHostHeader':host}})
     dynamic['http']['routers']['local-hooks']={'entryPoints':['websecure'],'rule':'Host(`hooks.'+c['DOMAIN']+'`) && PathPrefix(`/webhook/`)','tls':{'certResolver':'cloudflare'},'service':'hooks','middlewares':['headers@file']}
     dynamic['http']['services']['hooks']={'loadBalancer':{'servers':[{'url':'http://n8n:5678'}]}}
@@ -494,12 +489,12 @@ def render(c):
     atomic(runtime/'files.yaml',json.dumps(files,indent=2)+'\n',0o600)
     if os.geteuid()==0:os.chown(runtime/'files.yaml',int(c['PUID']),int(c['PGID']))
     services=[]
-    groups={'Media':['jellyfin','radarr','sonarr','prowlarr','torrent'],'Storage':['files'],'Automation':['n8n'],'Family':['family'],
+    groups={'Media':['jellyfin','radarr','sonarr','prowlarr','torrent'],'Storage':['files'],'Automation':['n8n'],'Family':['yuvomi'],
             'Artificial intelligence':['ai'],'Monitoring':['status','monitor'],'Infrastructure':['auth','adguard','traefik'],'Administration':['docker','terminal']}
     if 'bazarr' in configured_profiles(c):
         groups['Media'].append('bazarr')
     for group,names in groups.items():
-        services.append({group:[{('Pinn' if n == 'family' else n):{'href':f'https://{n}.{c["DOMAIN"]}','description':('Calendar, shopping, meals and chores' if n == 'family' else n)}} for n in names]})
+        services.append({group:[{('Yuvomi' if n == 'yuvomi' else n):{'href':f'https://{n}.{c["DOMAIN"]}','description':('Calendar, shopping, meals and chores' if n == 'yuvomi' else n)}} for n in names]})
     hp = runtime/'homepage'
     atomic(hp/'services.yaml',json.dumps(services,indent=2)+'\n',0o644)
     atomic(hp/'settings.yaml',json.dumps({'title':'HomeLab','theme':'dark'})+'\n',0o644)
@@ -530,8 +525,8 @@ def gates(c, stack):
         for name in ('id_ed25519','known_hosts'):
             require((Path(c['SECRETS_ROOT'])/'terminal-ssh'/name).is_file(), 'Provision pinned terminal SSH credentials')
     if stack=='family':
-        require(not (Path(c['APPDATA_ROOT'])/'tribu-postgres/PG_VERSION').exists(),
-                'Existing Tribu database detected. Back up and stop the old release, then archive its database directory before starting Pinn. See docs/family.md')
+        require(c.get('YUVOMI_OIDC_CLIENT_ID') and c.get('TRAEFIK_PROXY_IP'),
+                'Configure the native Yuvomi provider and pinned Traefik address first. See docs/family.md')
     if stack=='ai':
         total = int(re.search(r'MemTotal:\s+(\d+)',Path('/proc/meminfo').read_text())[1])//1024
         require(total>=AI_MIN_VISIBLE_RAM_MIB,
@@ -556,6 +551,10 @@ def deploy(c, stack, dry=False):
     if stack == 'ai' and (Path(c['SECRETS_ROOT']) / (stack + '-oidc.json')).is_file():
         from startup import wait_for_provider
         wait_for_provider(c, stack, dry=dry)
+    if stack == 'family':
+        old = run(['docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=homelab-family',
+                   '--filter', 'label=com.docker.compose.service=family'], capture=True)
+        require(not old.strip(), 'Stop the previous family organizer before deploying Yuvomi. See docs/family.md')
     timeout = start_timeout(c)
     # Source directory replacement and remounted storage need fresh bind mounts, even with unchanged YAML.
     compose(c,stack,'up','-d','--force-recreate','--wait','--wait-timeout',timeout,dry=dry)

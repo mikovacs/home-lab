@@ -194,7 +194,7 @@ def authentik(api, domain, progress=lambda message: None):
     mappings = [r['pk'] for r in api.listing('/propertymappings/provider/scope/')
                 if r.get('managed') == 'goauthentik.io/providers/proxy/scope-proxy']
     need(mappings, 'Built-in proxy scope mapping is unavailable; check Authentik initialization.')
-    access = {'family': ['family-users'], 'home': ['homelab-users'], 'radarr': ['radarr-users'], 'sonarr': ['sonarr-users'], 'prowlarr': ['prowlarr-users'],
+    access = {'home': ['homelab-users'], 'radarr': ['radarr-users'], 'sonarr': ['sonarr-users'], 'prowlarr': ['prowlarr-users'],
               'torrent': ['torrent-users'], 'bazarr': ['bazarr-users'], 'n8n': ['automation-users'], 'ai': ['ai-users'],
               'status': ['homelab-users'], 'monitor': ['monitor-users']}
     provider_ids = []

@@ -63,11 +63,12 @@ def _check(temporary):
             if name=='postgres':assert not svc.get('ports')
             if stack=='media':assert svc['restart']=='no'
         if stack == 'family':
-            service = obj['services']['family']
+            service = obj['services']['yuvomi']
             assert not service.get('ports') and service['read_only']
-            assert service['entrypoint'] == ['/usr/local/bin/pocketbase']
-            assert set(v['target'] for v in service['volumes']) == {'/pb_data', '/pinn_konfig', '/pb_hooks/homelab-member-access.pb.js'}
-            assert service['labels']['traefik.http.routers.family.middlewares'] == 'family-private@file,beszel-sso@file,headers@file'
+            assert set(v['target'] for v in service['volumes']) == {'/data', '/documents', '/app/modules', '/backups'}
+            assert service['labels']['traefik.http.routers.family.middlewares'] == 'family-private@file,headers@file'
+            assert service['environment']['OIDC_ALLOW_SIGNUP'] == 'false'
+            assert service['environment']['OIDC_REDIRECT_URI'] == f"https://yuvomi.{c['DOMAIN']}/api/v1/auth/oidc/callback"
         if stack=='media':
             for name in ['radarr','sonarr','qbittorrent']:
                 s=obj['services'][name]

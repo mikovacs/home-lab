@@ -1,55 +1,67 @@
 name: homelab-family
 services:
-  family:
-    image: ghcr.io/pinn-shost/pinn:1.171.0@sha256:2e9e8a9c4804248ee37b7e319a891f01a3714e9b89ef1bf5a44c2bdd1b0d1c64
+  yuvomi:
+    image: ghcr.io/ulsklyc/yuvomi:2.97.0@sha256:21c3670c7b854e713e16c40353f2cdc14a7c3ae19b91b7e9d08c7bef44c3b823
     restart: 'no'
     init: true
-    user: ${PUID}:${PGID}
+    user: '1000:1000'
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     tmpfs: [/tmp]
-    entrypoint: [/usr/local/bin/pocketbase]
-    command: [serve, --http=0.0.0.0:3000, --dir=/pb_data, --publicDir=/pb_public, --hooksDir=/pb_hooks, --hooksWatch=false]
     environment:
-      HOMELAB_PINN_PRIVATE_HOST: family.${DOMAIN}
       TZ: ${TZ}
-      PINN_ADRESSE: https://family.${DOMAIN}
-      PINN_PROXY_NETZE: ${TRAEFIK_PROXY_IP:-none}
+      NODE_ENV: production
+      BASE_URL: https://yuvomi.${DOMAIN}
+      SESSION_SECURE: 'true'
+      TRUST_PROXY: ${TRAEFIK_PROXY_IP:-loopback}
+      OIDC_ISSUER: https://auth.${DOMAIN}/application/o/yuvomi/
+      OIDC_REDIRECT_URI: https://yuvomi.${DOMAIN}/api/v1/auth/oidc/callback
+      OIDC_CLIENT_ID: ${YUVOMI_OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET_FILE: /run/secrets/yuvomi-client-secret
+      OIDC_ALLOW_SIGNUP: 'false'
+      AUTH_ALLOW_PASSWORD_LOGIN: 'true'
+      DOCUMENT_STORAGE_LOCAL_ENABLED: 'true'
+    secrets: [yuvomi-client-secret]
     volumes:
       - type: bind
-        source: ${REPO_ROOT}/stacks/family/member-access.pb.js
-        target: /pb_hooks/homelab-member-access.pb.js
-        read_only: true
+        source: ${APPDATA_ROOT}/yuvomi-data
+        target: /data
         bind: {create_host_path: false}
       - type: bind
-        source: ${APPDATA_ROOT}/pinn-data
-        target: /pb_data
+        source: ${APPDATA_ROOT}/yuvomi-backups
+        target: /backups
         bind: {create_host_path: false}
       - type: bind
-        source: ${APPDATA_ROOT}/pinn-config
-        target: /pinn_konfig
+        source: ${APPDATA_ROOT}/yuvomi-documents
+        target: /documents
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${APPDATA_ROOT}/yuvomi-modules
+        target: /app/modules
         bind: {create_host_path: false}
     logging:
       driver: json-file
       options: {max-size: 10m, max-file: '3'}
-    networks:
-      proxy:
-        aliases: [pinn-members]
+    networks: [proxy]
     healthcheck:
-      test: [CMD, curl, -fsS, http://127.0.0.1:3000/api/health]
+      test: [CMD, node, -e, "require('http').get('http://127.0.0.1:3000/health', r => process.exit(r.statusCode === 200 ? 0 : 1))"]
+      start_period: 30s
       interval: 30s
       timeout: 5s
       retries: 5
     labels:
       traefik.enable: 'true'
       traefik.docker.network: ${PROXY_NETWORK}
-      traefik.http.routers.family.rule: Host(`family.${DOMAIN}`)
+      traefik.http.routers.family.rule: Host(`yuvomi.${DOMAIN}`)
       traefik.http.routers.family.entrypoints: websecure
       traefik.http.routers.family.tls.certresolver: cloudflare
-      traefik.http.routers.family.middlewares: family-private@file,beszel-sso@file,headers@file
+      traefik.http.routers.family.middlewares: family-private@file,headers@file
       traefik.http.services.family.loadbalancer.server.port: '3000'
 networks:
   proxy:
     external: true
     name: ${PROXY_NETWORK}
+secrets:
+  yuvomi-client-secret:
+    file: ${SECRETS_ROOT}/yuvomi-client-secret

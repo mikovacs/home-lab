@@ -7,7 +7,7 @@ This is a manual, per-resource procedure, not a wipe script. Reinstalling Debian
 1. Verify local console or LAN SSH access independent of Tailscale, Cloudflare and DNS. Keep a second session open. Record server address, router settings, disk UUIDs, numeric file owners and the installed release.
 2. Create and verify a complete backup and a staged restore using [recovery](disaster-recovery.md). Retain the Restic password offline. Preserve protected host configuration, application encryption keys, database dumps and native recovery credentials together. A backup on the same machine alone is not protection against losing that machine.
 3. Inventory exact provider resources: account/zone, tunnel UUID, hostname/type/target of DNS records, Access applications/policies, scoped API tokens, Tailscale machine IDs/routes/grants/DNS and router forwards. Keep exports privately. Never put tokens, mail passwords or database contents in Git.
-4. Decide which resources the replacement will reuse. Reusing Authentik and native databases preserves identity relationships; fresh Authentik subjects may require deliberate relinking in Files, Pinn and other native apps. Do not import old secrets selectively into a fresh unrelated database.
+4. Decide which resources the replacement will reuse. Reusing Authentik and native databases preserves identity relationships; fresh Authentik subjects may require deliberate relinking in Files, Yuvomi and other native apps. Do not import old secrets selectively into a fresh unrelated database.
 5. During the outage, deliberately replace router DHCP DNS with a working temporary resolver if this server is the only DNS server. Renew client leases as needed. Restore the intended split DNS after the new AdGuard is verified; do not leave a public fallback masking failures.
 
 ## Cloudflare
@@ -47,7 +47,7 @@ An OS reinstall and any formatting remain manual. Identify and disconnect preser
 ## Decisions to settle before rebuilding
 
 - Which people need which application, and who is the recovery owner? Use the [group catalog](users.md); keep the single-user Radarr OIDC limitation explicit.
-- Which native identities/data survive? Decide whether Pinn households/calendars, Jellyfin users/history, n8n workflows/keys and download-client state are restored or rebuilt.
+- Which native identities/data survive? Decide whether Yuvomi households/calendars, Jellyfin users/history, n8n workflows/keys and download-client state are restored or rebuilt.
 - What should Files administrators see and be able to modify? Separate user content from secrets/backups; preserve read-only media access and test normal-user denial.
 - Which applications are LAN/Tailscale-only, and which exact hostnames are public? Confirm how remote family members authenticate and recover accounts.
 - Which address sends mail, who receives alerts, and what detects this server or DNS going completely offline? A monitor on the failed host cannot report its own total outage.

@@ -176,7 +176,7 @@ def health_catalog(c, stacks):
     h.require(re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?', c['DOMAIN']), 'Invalid service domain')
     address = ipaddress.IPv4Address(c['LAN_IP'])
     h.require(address.is_private and not address.is_loopback, 'DNS check requires the configured private LAN server')
-    endpoints = {'family-health': ('http://family:3000/api/health', 'family'),
+    endpoints = {'yuvomi-health': ('http://yuvomi:3000/health', 'family'),
                  'auth-ready': ('http://server:9000/-/health/ready/', None),
                  'auth-tls': ('https://auth.' + c['DOMAIN'] + '/-/health/ready/', None),
                  'jellyfin-health': ('http://jellyfin:8096/health', 'media'),

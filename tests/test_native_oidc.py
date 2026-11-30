@@ -57,6 +57,13 @@ class NativeIdentityTests(unittest.TestCase):
     def test_creation_resume_private_files_and_idempotency(self):
         self.check_creation_resume('files')
 
+    def test_yuvomi_group_and_callback(self):
+        self.check_creation_resume('yuvomi')
+        plan = self.review(Identity(), 'yuvomi')
+        self.assertEqual(plan.principals, [('group', 'family-users')])
+        self.assertEqual(plan.desired['redirect_uris'][0]['url'],
+                         'https://yuvomi.example.test/api/v1/auth/oidc/callback')
+
     def check_creation_resume(self, app):
         api = Identity()
         with tempfile.TemporaryDirectory() as temporary:

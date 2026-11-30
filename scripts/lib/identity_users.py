@@ -16,7 +16,7 @@ GROUPS = {
     'media-users': 'Reserved: no media administration; Jellyfin uses native users',
     'automation-users': 'n8n proxy access; separate native account required',
     'ai-users': 'Open WebUI access; AI must be enabled separately',
-    'family-users': 'Pinn proxy access; assign household profiles inside Pinn',
+    'family-users': 'Yuvomi native SSO access; assign household roles inside Yuvomi',
 }
 MARKER = 'homelab_pending_user'
 

@@ -1,6 +1,7 @@
 """Verify staged databases using private disposable copies, never production paths."""
 import argparse
 import json
+import os
 from pathlib import Path
 import secrets
 import shutil
@@ -13,22 +14,58 @@ import uuid
 import homelab as h
 
 
-def staged(c, target):
+def staged(c, target, yuvomi_only=False):
     root = Path(target)
     base = Path(c['RUNTIME_ROOT']) / 'restore'
     h.require(root.is_absolute() and root.resolve() == root and base in root.parents and root.is_dir(),
               'Select a canonical existing staging directory below RUNTIME_ROOT/restore')
+    if yuvomi_only:
+        root = root / Path(c['APPDATA_ROOT']).relative_to('/') / 'yuvomi-data'
+        h.require(root.resolve() == root and root.is_dir(), 'Missing or symlinked staged Yuvomi data directory')
     h.require(not any(p.is_symlink() for p in root.rglob('*')), 'Staged verification refuses symlinks')
     return root
 
 
-def sqlite_check(root):
+def yuvomi_check(database, c, data_dir):
+    key = data_dir / '.secrets/DB_ENCRYPTION_KEY'
+    h.require(database.stat().st_size > 0, 'Staged Yuvomi database is empty')
+    h.require(key.is_file(), 'Staged Yuvomi encryption key is missing')
+    image = h.compose(c, 'family', 'config', '--images', capture=True).strip()
+    script = """const fs = require('node:fs');
+const db = require('better-sqlite3-multiple-ciphers')('/check/yuvomi.db', {fileMustExist: true});
+const key = fs.readFileSync('/check/key', 'utf8').trim();
+db.pragma("cipher = 'sqlcipher'");
+db.pragma(`key="x'${Buffer.from(key).toString('hex')}'"`);
+const rows = db.pragma('integrity_check');
+if (rows.length !== 1 || rows[0].integrity_check !== 'ok') process.exit(1);
+db.close();"""
+    with tempfile.TemporaryDirectory(prefix='homelab-yuvomi-check-') as temporary:
+        scratch = Path(temporary)
+        shutil.copyfile(key, scratch / 'key')
+        (scratch / 'key').chmod(0o600)
+        for suffix in ('', '-wal', '-shm'):
+            source = database.with_name(database.name + suffix)
+            if source.is_file(): shutil.copyfile(source, scratch / ('yuvomi.db' + suffix))
+        subprocess.run(['docker', 'run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
+                        '--security-opt', 'no-new-privileges', '--user', f'{os.getuid()}:{os.getgid()}',
+                        '--volume', f'{scratch}:/check', '--entrypoint', 'node', image, '-e', script],
+                       check=True)
+
+
+def sqlite_check(root, c=None):
+    encrypted = 0
+    appdata = root / Path(c['APPDATA_ROOT']).relative_to('/') if c else None
+    data_dir = appdata / 'yuvomi-data' if appdata else None
     databases = []
     for path in root.rglob('*'):
         if not path.is_file(): continue
         with path.open('rb') as stream:
             signature = stream.read(16)
         if signature == b'SQLite format 3\x00': databases.append(path)
+        elif data_dir and (path == data_dir / 'yuvomi.db' or
+                           path.parent == appdata / 'yuvomi-backups' and path.match('yuvomi-backup-*.db')):
+            yuvomi_check(path, c, data_dir)
+            encrypted += 1
         elif path.suffix in ('.db', '.sqlite', '.sqlite3') and path.stat().st_size:
             raise h.SafetyError('Unrecognized database format in staging; inspect before declaring recovery successful')
     for path in databases:
@@ -50,8 +87,8 @@ def sqlite_check(root):
                     h.require(rows == [('ok',)], 'SQLite integrity check failed in disposable copy')
             except sqlite3.DatabaseError:
                 raise h.SafetyError('SQLite verification failed in disposable copy') from None
-    print(f'SQLite integrity passed for {len(databases)} staged databases; no originals changed.')
-    return len(databases)
+    print(f'SQLite integrity passed for {len(databases) + encrypted} staged databases; no originals changed.')
+    return len(databases) + encrypted
 
 
 def postgres_check(c, root, database):
@@ -118,12 +155,15 @@ def postgres_check(c, root, database):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target', required=True)
-    parser.add_argument('--postgres', choices=('authentik', 'n8n'), help='Explicitly start one disposable database import test')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--yuvomi', action='store_true', help='Verify the staged Yuvomi database and key alone')
+    mode.add_argument('--postgres', choices=('authentik', 'n8n'), help='Explicitly start one disposable database import test')
     args = parser.parse_args()
     c = h.config()
-    root = staged(c, args.target)
+    root = staged(c, args.target, args.yuvomi)
     if args.postgres: postgres_check(c, root, args.postgres)
-    else: sqlite_check(root)
+    elif args.yuvomi: yuvomi_check(root / 'yuvomi.db', c, root)
+    else: sqlite_check(root, c)
 
 
 if __name__ == '__main__':

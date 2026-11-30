@@ -4,8 +4,8 @@ import homelab as h
 
 # Stable task ID, title, installer method, fixed action, manual handbook section.
 TASKS = {
- 'family': [('pinn-owner', 'Pinn main admin and family profiles', None, None, 'family'),
-            ('pinn-acceptance', 'Pinn daily use, backup and access', None, None, 'family')],
+ 'family': [('yuvomi-owner', 'Yuvomi main admin and family profiles', None, None, 'family'),
+            ('yuvomi-acceptance', 'Yuvomi daily use, backup and access', None, None, 'family')],
  'media': [
   ('qbit-owner', 'qBittorrent first login and recovery', None, None, 'qbit'),
   ('qbit-policy', 'Review connection and seeding policy', 'media_setup', 'preferences', 'qbit'),

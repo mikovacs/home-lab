@@ -5,7 +5,7 @@ import homelab as h
 
 # name: stack, native acceptance instructions (never inferred from HTTP redirects).
 APPS = {
-    'pinn': ('family', 'Change the initial main admin password on the LAN. Test allowed and denied Authentik users, native profiles, shopping lists, restart and isolated restore.'),
+    'yuvomi': ('family', 'Create the local recovery administrator on the LAN. Test allowed and denied Authentik users, native profiles, shopping lists, restart and isolated restore.'),
     'radarr': ('media', 'Test fresh OIDC login/logout and a denied user; test qBittorrent, root paths and unmonitored library import without search.'),
     'sonarr': ('media', 'Test native login, qBittorrent tv category and unmonitored existing-library import without search.'),
     'prowlarr': ('media', 'Test the personal indexer and both Radarr/Sonarr application connections, then synchronize.'),

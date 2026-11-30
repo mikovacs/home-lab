@@ -57,4 +57,4 @@ For an offsite backend, set `RESTIC_REPOSITORY` in the selected host environment
 
 Initialize each destination deliberately. If you replicate snapshots to another repository, use supported Restic operations and check recovery at that destination. Never point a synchronization or cleanup job at the retained media library.
 
-The family stack stores Pinn SQLite databases, uploads and configuration in appdata. The backup stops the writer before taking its snapshot. Verify SQLite on staged copies and check the household in an isolated restore. See [Pinn recovery](family.md).
+The family stack stores Yuvomi SQLite databases, uploads and configuration in appdata. The backup stops the writer before taking its snapshot. Verify SQLite on staged copies and check the household in an isolated restore. See [Yuvomi recovery](family.md).
