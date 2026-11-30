@@ -470,6 +470,18 @@ class IdentityReadinessTests(unittest.TestCase):
 
 
 class IdentityAPITests(unittest.TestCase):
+    def test_passkey_rerun_and_custom_stage_preservation(self):
+        client = Mock()
+        identification = {'name': 'default-authentication-identification', 'pk': 'identify', 'webauthn_stage': 'key'}
+        client.listing.return_value = [identification]
+        stage = {'name': 'homelab-passkey-login', 'pk': 'key', 'device_classes': ['webauthn'],
+                 'not_configured_action': 'deny', 'webauthn_user_verification': 'required'}
+        api.configure_passkey_login(client, [stage])
+        identification['webauthn_stage'] = 'custom'
+        with self.assertRaises(api.APIError): api.configure_passkey_login(client, [])
+        with self.assertRaises(api.APIError): api.configure_passkey_login(client, [stage])
+        client.request.assert_not_called()
+
     def test_group_bound_proxy_providers_outpost_and_mfa_are_created(self):
         calls = []; client = Mock(); counter = {'provider': 0}
         flows = [{'slug': s, 'pk': s} for s in ('default-provider-authorization-implicit-consent', 'default-provider-invalidation-flow')]
@@ -481,10 +493,12 @@ class IdentityAPITests(unittest.TestCase):
             if path == '/flows/instances/': return flows
             if path == '/propertymappings/provider/scope/': return [{'pk': 'proxy-scope', 'managed': 'goauthentik.io/providers/proxy/scope-proxy'}]
             if path == '/outposts/instances/': return [{'pk': 'embedded', 'managed': 'goauthentik.io/outposts/embedded', 'providers': [], 'config': {}}]
+            if path == '/stages/identification/': return [{'pk': 'identify', 'name': 'default-authentication-identification', 'webauthn_stage': None}]
             if path == '/stages/authenticator/validate/': return [{'pk': 'mfa', 'name': 'default-authentication-mfa-validation'}]
             return []
         def request(method, path, data=None):
             calls.append((method, path, data))
+            if path == '/stages/authenticator/validate/': return {'pk': 'passkey', **data}
             if path == '/stages/authenticator/totp/': return {'pk': 'totp-enrollment', **data}
             if path == '/core/groups/': return {'pk': data['name'], **data}
             if path == '/providers/proxy/':
@@ -496,6 +510,7 @@ class IdentityAPITests(unittest.TestCase):
         groups = api.authentik(client, 'lab.test')
         self.assertEqual(set(groups), set(__import__('identity_users').GROUPS))
         providers = [data for method, path, data in calls if path == '/providers/proxy/']
+        self.assertIn(('PATCH', '/stages/identification/identify/', {'webauthn_stage': 'passkey'}), calls)
         self.assertEqual(len(providers), 10)
         self.assertTrue(all(p['mode'] == 'forward_single' and p['skip_path_regex'] == '' for p in providers))
         bindings = [data for method, path, data in calls if path == '/policies/bindings/']

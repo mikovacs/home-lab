@@ -167,6 +167,29 @@ def wait_for_identity(api, attempts=60, delay=5, progress=lambda message: None):
     raise APIError('Authentik bootstrap/default blueprints are not ready; inspect server/worker logs and retry. No identity policies were changed.')
 
 
+def configure_passkey_login(api, stages):
+    identifications = [s for s in api.listing('/stages/identification/')
+                       if s['name'] == 'default-authentication-identification']
+    need(len(identifications) == 1, 'Default identification stage is missing or ambiguous')
+    identification = identifications[0]
+    desired = {'name': 'homelab-passkey-login', 'device_classes': ['webauthn'],
+               'webauthn_user_verification': 'required', 'not_configured_action': 'deny'}
+    matches = [s for s in stages if s['name'] == desired['name']]
+    need(len(matches) <= 1, 'Duplicate HomeLab passkey validation stage')
+    current = identification['webauthn_stage']
+    if matches:
+        stage = matches[0]
+        need(all(stage.get(k) == v for k, v in desired.items()), 'Existing passkey validation settings differ')
+        need(current in (None, stage['pk']), 'Identification already uses a different WebAuthn stage')
+    else:
+        need(current is None, 'Identification already uses a different WebAuthn stage')
+        stage = api.request('POST', '/stages/authenticator/validate/', desired)
+    if current != stage['pk']:
+        result = api.request('PATCH', '/stages/identification/' + identification['pk'] + '/',
+                             {'webauthn_stage': stage['pk']})
+        need(result.get('webauthn_stage') == stage['pk'], 'Passkey validation stage was not linked')
+
+
 def authentik(api, domain, progress=lambda message: None):
     """Provision group-gated browser apps using the embedded outpost; no API exemptions."""
     def exactly(rows, message):
@@ -247,6 +270,7 @@ def authentik(api, domain, progress=lambda message: None):
     api.request('PATCH', '/stages/authenticator/validate/' + stage['pk'] + '/',
                 {'not_configured_action': 'configure', 'configuration_stages': [enrollment['pk']],
                  'device_classes': ['totp', 'webauthn', 'static']})
+    configure_passkey_login(api, stages)
     return groups
 
 

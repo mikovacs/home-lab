@@ -87,3 +87,14 @@ If Authentik is unavailable, use SSH, private basic-authenticated dashboards and
 Native Radarr activation uses the pinned [host configuration API](https://github.com/Radarr/Radarr/blob/v7.0.3.10918/src/Radarr.Api.V3/Config/HostConfigController.cs). It requires `authenticationRequired=enabled` and starts from Forms or matching OIDC configuration; it does not convert external/no-auth modes or widen trusted networks. Existing masked client secrets are retained. After an ambiguous write, repeat **o > radarr** with the same provider/user; matching persisted settings are reused. Keep the recovery snapshot and native API key private. Recovery is an administrator operation through the native API/SSH with the previous Forms settings, never an anonymous or HTTP-callback workaround. A source-level adapter test does not establish that the production login/logout defect is fixed.
 
 [Yuvomi](family.md) uses native Authentik OIDC for `family-users`. Yuvomi profiles and the native main administrator are managed inside the app.
+
+## Passkey sign-in on iPhone, iPad and other devices
+
+Run installer step 7 on the updated checkout and approve Authentik provisioning. It connects a WebAuthn-only validation stage to the default identification screen. This stage requires device user verification. Password and TOTP sign-in remains available. The default Authentik authentication flow handles passwordless login for Yuvomi and other applications using that flow; existing application group policies still apply.
+
+1. Each person signs in to `https://auth.DOMAIN` with their own account and completes MFA. Keep the current session open and retain an independent recovery method.
+2. Under **Settings → MFA Devices**, add a **WebAuthn device**. In Safari choose to save a passkey and approve with Face ID, Touch ID or the device passcode. Use the same Authentik HTTPS hostname at home and away. The built-in WebAuthn setup flow supports discoverable credentials. Older non-discoverable hardware credentials can still serve as second factors.
+3. In a separate private browser, start a fresh Yuvomi SSO login. On the Authentik screen tap the username field, select the saved passkey and approve on the device. Verify the expected Yuvomi account. If the browser offers no passkey, check the hostname, saved credential and browser autofill settings, and use password plus TOTP to return to account settings.
+4. Test that fallback in a fresh session before retiring a device. Remove a lost credential from MFA Devices after regaining access. To disable passkey autofill, clear **WebAuthn Authenticator Validation Stage** on **Flows and Stages → Stages → default-authentication-identification**. Running step 7 again re-enables the managed setting.
+
+[Authentik identification stage and passkey autofill](https://docs.goauthentik.io/add-secure-apps/flows-stages/stages/identification/)
