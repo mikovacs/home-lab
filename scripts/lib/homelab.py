@@ -48,6 +48,7 @@ class TunnelRoute(NamedTuple):
 
 TUNNEL_ROUTES = {
     'auth': TunnelRoute('identity', 'http://server:9000', False),
+    'pinn': TunnelRoute('family', 'http://pinn-members:3000', True),
     'home': TunnelRoute('management', 'http://homepage:3000', True),
     'files': TunnelRoute('storage', 'http://files:8080', False),
     'radarr': TunnelRoute('media', 'http://radarr:7878', True),
@@ -419,6 +420,7 @@ def render(c):
         dynamic['http']['services']['jellyfin-public'] = {
             'loadBalancer': {'servers': [{'url': 'http://jellyfin:8096'}]}}
     remote = [x.strip() for x in c['REMOTE_APPS'].split(',') if x.strip()]
+    require('pinn' not in remote or 'auth' in remote, 'Pinn requires the auth route')
     require('bazarr' not in remote or ('bazarr' in configured_profiles(c) and 'auth' in remote),
             'Remote Bazarr requires its profile and auth route')
     require(len(remote)==len(set(remote)), 'Duplicate remote application')
@@ -430,6 +432,8 @@ def render(c):
         mids = ['sso@file'] if route.forward_auth else []
         host = name+'.'+c['DOMAIN']
         rule = 'Host(`'+host+'`)'
+        if name == 'pinn':
+            mids = ['beszel-sso@file']
         if name=='hooks':
             rule += ' && PathPrefix(`/webhook/`)'
         dynamic['http']['routers']['remote-'+name] = {'entryPoints':['tunnel'],'rule':rule,'service':'remote-'+name,'tls':{},'middlewares':['headers@file']+mids}

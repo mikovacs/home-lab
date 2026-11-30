@@ -35,6 +35,7 @@ class FamilyTests(unittest.TestCase):
         self.assertEqual(rows[0][0], 'pinn-owner')
         self.assertIn('family.lab.test', onboarding_flow.instructions('family', {'DOMAIN': 'lab.test'}))
         self.assertNotIn('family', installer.REMOTE)
+        self.assertEqual(installer.REMOTE['pinn'], 'family')
 
     def test_private_route_dashboard_and_monitor_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -54,6 +55,8 @@ class FamilyTests(unittest.TestCase):
             self.assertEqual(kuma_setup.health_catalog(c, ['family'])['family-health']['url'],
                              'http://family:3000/api/health')
             c.update(REMOTE_APPS='family', REMOTE_READY='yes', IDENTITY_READY='yes')
+            with self.assertRaises(h.SafetyError): h.render(c)
+            c['REMOTE_APPS'] = 'pinn'
             with self.assertRaises(h.SafetyError): h.render(c)
             c['REMOTE_APPS'] = 'auth,family'
             with self.assertRaises(h.SafetyError): h.render(c)

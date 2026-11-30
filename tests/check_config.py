@@ -66,7 +66,7 @@ def _check(temporary):
             service = obj['services']['family']
             assert not service.get('ports') and service['read_only']
             assert service['entrypoint'] == ['/usr/local/bin/pocketbase']
-            assert set(v['target'] for v in service['volumes']) == {'/pb_data', '/pinn_konfig'}
+            assert set(v['target'] for v in service['volumes']) == {'/pb_data', '/pinn_konfig', '/pb_hooks/homelab-member-access.pb.js'}
             assert service['labels']['traefik.http.routers.family.middlewares'] == 'family-private@file,beszel-sso@file,headers@file'
         if stack=='media':
             for name in ['radarr','sonarr','qbittorrent']:

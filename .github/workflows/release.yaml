@@ -29,4 +29,4 @@ jobs:
           cp output/pdf/homelab-elso-telepites-hu.pdf release-assets/
           cd release-assets
           sha256sum install.sh homelab-source.tar.gz homelab-elso-telepites-hu.pdf >SHA256SUMS
-          gh release create "$RELEASE_TAG" install.sh homelab-source.tar.gz homelab-elso-telepites-hu.pdf SHA256SUMS --verify-tag --notes "Download install.sh, SHA256SUMS and the Hungarian first-install PDF. This release includes Pinn, flexible disk layouts and existing media library support."
+          gh release create "$RELEASE_TAG" install.sh homelab-source.tar.gz homelab-elso-telepites-hu.pdf SHA256SUMS --verify-tag --notes "Download install.sh, SHA256SUMS and the Hungarian first-install PDF. Publish auth,pinn for VPN-free family member access through Authentik. For upgrades, rerun identity and DNS setup, redeploy the family stack, test a normal member and then select the tunnel routes. Administration stays on the private family hostname."

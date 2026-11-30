@@ -1230,6 +1230,8 @@ class Wizard:
                         'status': 'uptime-kuma', 'hooks': 'n8n'}
         h.require(all(name == 'auth' or onboarding.ok(self.state, native_names.get(name, name), 'confirmed')
                       for name in names), 'Confirm local acceptance for each published application using menu a first')
+        if 'pinn' in names:
+            print('Publish pinn for ordinary Pinn members. Keep family for administration on LAN or Tailscale.')
         if 'hooks' in names:
             h.require(yes('Does every published production webhook enforce a secret header/signature, without interactive Cloudflare Access challenges?'),
                       'Authenticated workflow setup is required before publishing hooks')

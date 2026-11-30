@@ -12,10 +12,16 @@ services:
     entrypoint: [/usr/local/bin/pocketbase]
     command: [serve, --http=0.0.0.0:3000, --dir=/pb_data, --publicDir=/pb_public, --hooksDir=/pb_hooks, --hooksWatch=false]
     environment:
+      HOMELAB_PINN_PRIVATE_HOST: family.${DOMAIN}
       TZ: ${TZ}
       PINN_ADRESSE: https://family.${DOMAIN}
       PINN_PROXY_NETZE: ${TRAEFIK_PROXY_IP:-none}
     volumes:
+      - type: bind
+        source: ${REPO_ROOT}/stacks/family/member-access.pb.js
+        target: /pb_hooks/homelab-member-access.pb.js
+        read_only: true
+        bind: {create_host_path: false}
       - type: bind
         source: ${APPDATA_ROOT}/pinn-data
         target: /pb_data
@@ -27,7 +33,9 @@ services:
     logging:
       driver: json-file
       options: {max-size: 10m, max-file: '3'}
-    networks: [proxy]
+    networks:
+      proxy:
+        aliases: [pinn-members]
     healthcheck:
       test: [CMD, curl, -fsS, http://127.0.0.1:3000/api/health]
       interval: 30s
@@ -40,6 +48,10 @@ services:
       traefik.http.routers.family.entrypoints: websecure
       traefik.http.routers.family.tls.certresolver: cloudflare
       traefik.http.routers.family.middlewares: family-private@file,beszel-sso@file,headers@file
+      traefik.http.routers.pinn-members.rule: Host(`pinn.${DOMAIN}`)
+      traefik.http.routers.pinn-members.entrypoints: websecure
+      traefik.http.routers.pinn-members.tls.certresolver: cloudflare
+      traefik.http.routers.pinn-members.middlewares: beszel-sso@file,headers@file
       traefik.http.services.family.loadbalancer.server.port: '3000'
 networks:
   proxy:

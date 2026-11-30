@@ -39,7 +39,7 @@ Replace `DOMAIN` with your configured domain. These addresses work after the cor
 | Server files | FileBrowser Quantum — `https://files.DOMAIN` |
 | Movies and TV | Jellyfin — `https://jellyfin.DOMAIN`; [library setup](docs/media.md) |
 | Media management | Radarr, Sonarr, Prowlarr and qBittorrent and Bazarr |
-| Family calendar, shopping and chores | [Pinn](docs/family.md) — `https://family.DOMAIN` |
+| Family calendar, shopping and chores | [Pinn](docs/family.md) — `pinn.DOMAIN` for remote members, `family.DOMAIN` for private administration |
 | Accounts and MFA | Authentik — `https://auth.DOMAIN` |
 | Automation | n8n — `https://n8n.DOMAIN` |
 | Availability | Uptime Kuma — `https://status.DOMAIN` |
