@@ -196,6 +196,17 @@ class StartupTests(unittest.TestCase):
                 install_systemd.install_units(self.c, target=target)
             atomic.assert_not_called()
 
+    def test_boot_units_bind_to_the_configured_backing_mounts(self):
+        for layout, expected_media in [('single', '-.mount'), ('external-media', 'media.mount')]:
+            target = self.root / layout
+            c = {**self.c, 'STORAGE_LAYOUT': layout}
+            def run(command, **kwargs):
+                return '-.mount' if command[-1] == '/' else 'media.mount'
+            with patch.object(h, 'root_only'), patch.object(h, 'run', side_effect=run):
+                install_systemd.install_units(c, target=target)
+            self.assertIn('BindsTo=-.mount\n', (target / 'homelab-storage.service').read_text())
+            self.assertIn('BindsTo=' + expected_media + '\n', (target / 'homelab-media.service').read_text())
+
     def test_optional_files_media_requires_both_mounts_at_boot(self):
         target = self.root / 'units'
         c = {**self.c, 'FILES_MEDIA_READONLY': 'yes'}

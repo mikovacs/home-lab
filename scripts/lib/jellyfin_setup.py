@@ -9,9 +9,8 @@ import re
 import secrets
 
 import homelab as h
-from media_setup import NativeHTTPError
+from media_setup import NativeHTTPError, library_roots
 
-LIBRARIES = {'Movies': ('movies', '/data/media/movies'), 'TV': ('tvshows', '/data/media/tv')}
 LIBRARY_OPTIONS = {
     'EnableRealtimeMonitor': False, 'EnableLUFSScan': False, 'EnableChapterImageExtraction': False,
     'ExtractChapterImagesDuringLibraryScan': False, 'EnableTrickplayImageExtraction': False,
@@ -74,7 +73,8 @@ def library_plan(api):
     existing = api.request('GET', '/Library/VirtualFolders')
     h.require(isinstance(existing, list), 'Unsupported native library listing')
     missing = []
-    for name, (kind, path) in LIBRARIES.items():
+    roots = library_roots(getattr(api, 'c', {}))
+    for name, kind, path in [('Movies', 'movies', roots['radarr']), ('TV', 'tvshows', roots['sonarr'])]:
         candidates = [x for x in existing if x.get('Name') == name or path in x.get('Locations', [])]
         h.require(len(candidates) <= 1, 'Duplicate library name/path: ' + name)
         if candidates:

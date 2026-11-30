@@ -25,13 +25,13 @@ services:
     - type: bind
       source: ${DATA_ROOT}/files
       target: /srv/personal
-      read_only: false
+      read_only: ${FILES_INSPECT_ONLY:-false}
       bind:
         create_host_path: false
     - type: bind
       source: ${DATA_ROOT}/shared
       target: /srv/shared
-      read_only: false
+      read_only: ${FILES_INSPECT_ONLY:-false}
       bind:
         create_host_path: false
     - type: bind

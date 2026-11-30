@@ -1,35 +1,36 @@
 # Storage preservation
 
-```mermaid
-flowchart TB
-  OS[Primary internal drive] --> Repo[/srv/homelab/repository]
-  OS --> State[/srv/homelab/appdata]
-  OS --> Secrets[/srv/homelab/secrets]
-  OS --> Runtime[/srv/homelab/runtime]
-  Data[Secondary UUID mount] --> Files[/mnt/homelab-data/files + shared]
-  Data --> Models[/mnt/homelab-data/ai/models]
-  Data --> Backup[/mnt/homelab-data/backups]
-  USB[Existing external ext4 UUID mount] --> Downloads[/mnt/plex-media/downloads]
-  USB --> Library[/mnt/plex-media/media/movies + tv]
-```
+Select the layout in installer step 1. The choice describes filesystems and works with HDDs or SSDs.
+
+| Layout | Files, models and default backup location | Media library and downloads |
+| --- | --- | --- |
+| `single` (fresh wizard default) | Debian ext4 filesystem, default `/srv/homelab/data` | Debian ext4 filesystem, default `/srv/homelab/media` |
+| `external-media` | Debian ext4 filesystem | One separately mounted ext4 filesystem, internal or external |
+| `separate` | Separately mounted ext4 filesystem | Another separately mounted ext4 filesystem |
 
 ## Identify and mount the disks
 
-Record UUID, serial, model, size, filesystem and mount point before making changes. Preserve the external disk's existing ext4 settings; no reserved-block tuning is performed. Legacy /movies and /series are left untouched. Do not choose /dev/sda1 or infer identities from size alone. Keep downloads and library on the external filesystem to preserve existing hardlinks.
+For a system-disk role, choose a dedicated directory beneath /srv on the writable Debian root filesystem. The installer discovers its UUID, verifies the block device, and creates missing directories after confirmation. Debian already mounts this filesystem. For separate roles, select devices from the numbered list or enter their UUIDs. Verify their model, size, serial and role. The installer mounts and persists only these separately assigned filesystems. Existing mounts at other paths and conflicting fstab entries require review. No formatting or repair is performed.
 
-For fresh disks, mount-storage probes both existing ext4 UUID devices before any action and requires --confirm-storage to mount them. It refuses to hide nonempty directories or mount the OS filesystem. It never creates filesystems. Mounts must exist before configure-storage proposes fstab entries; bootstrap never mounts disks. configure-storage accepts only ext4 and requires --confirm-storage to edit /etc/fstab. It refuses conflicting entries and backs up the original. Manually review an existing non-ext4 secondary drive rather than coercing its fstab type. `nofail` permits emergency SSH boot without disks; services still fail their own UUID gates.
+Keep a backup on another physical device or remote backend: a local Restic repository on a single disk cannot protect against loss of that disk. Settings without STORAGE_LAYOUT retain the separate-filesystem behavior. Prepared installations require an explicit migration to change layout.
+
+### Select directories for a new or existing library
+
+Choose **existing** to use the movie and TV directories already on the verified disk. Enter each path relative to its mount point: for example, `Movies`, `Series/TV Shows`, `Torrents/Finished` and `Torrents/Incoming`. The last two settings are the completed and incomplete download directories. The completed directory has `movies` and `tv` category subdirectories. Choose **new** to prepare missing library directories on an already formatted ext4 filesystem. Review the list before allowing directory creation. Existing directories keep their ownership and permissions.
+
+The common container mount remains `/data`. With the example above, Radarr and Jellyfin use `/data/Movies`. Sonarr and Jellyfin use `/data/Series/TV Shows`. Restored applications with conflicting native settings need manual reconciliation. When the read-only FileBrowser media view is enabled, a custom layout exposes four scoped sources. Older configurations retain their default layout and source names.
 
 ## Startup and missing disks
 
-Media validation checks exact findmnt target, UUID, ext4, rw mode, a live matching block device, filesystem separation from /, required canonical directories, common device ID, POSIX traversal permissions, free capacity and visible entries. It does not create test files or links. Writeability warnings require manual ACL/ownership review. POSIX mode inspection cannot completely model ACLs or remote user mapping; validate a harmless approved upload separately. No recursive metadata changes are authorized by installation.
+Media validation checks exact findmnt target, UUID, ext4, rw mode, a live matching block device, the backing filesystem selected for the role, required canonical directories, common device ID, POSIX traversal permissions, free capacity and visible entries. It does not create test files or links. Writeability warnings require manual ACL/ownership review. POSIX mode inspection cannot completely model ACLs or remote user mapping; validate a harmless approved upload separately. No recursive metadata changes are authorized by installation.
 
 New fstab entries use `0 0`: no boot-time filesystem check/repair is scheduled. An existing nonzero pass number blocks configuration until manually reviewed; entries are never silently rewritten. [Debian systemd-fsck](https://manpages.debian.org/trixie/systemd/systemd-fsck.8.en.html) documents how nonzero pass numbers enable checks with automatic repair by default. Repair remains a separate manual decision.
 
-The in-Compose guard independently checks expected UUID device number against the bind-mounted filesystem and validates canonical media directories, including their parents. Data consumers, including optional Dockge, have a similar guard. Every bind uses create_host_path:false. Media, files, Homepage, Dockge and AI do not use Docker auto-restart. Enable their repository-managed systemd mount bindings for guarded boot startup: media uses the media mount, while storage, management and AI use the data mount. See [daily operation](operations.md). The mount timer attempts every affected stack even if one stop fails, and reports failures. Missing media also stops storage conservatively because its optional media overlay may be active. Remount/redeploy is explicit. Never point DATA_ROOT or MEDIA_ROOT at a folder on the OS drive.
+The in-Compose guard independently checks expected UUID device number against the bind-mounted filesystem and validates canonical media directories, including their parents. Data consumers, including optional Dockge, have a similar guard. Every bind uses create_host_path:false. Media, files, Homepage, Dockge and AI do not use Docker auto-restart. Enable their repository-managed systemd mount bindings for guarded boot startup: media uses the media mount, while storage, management and AI use the data mount. See [daily operation](operations.md). The mount timer attempts every affected stack even if one stop fails, and reports failures. Missing media also stops storage conservatively because its optional media overlay may be active. Remount/redeploy is explicit. System-backed roles depend on the Debian root mount; separate roles depend on the selected mount unit.
 
 ## FileBrowser access
 
-By default FileBrowser Quantum sees personal and shared paths. Native administrators, including OIDC members of `homelab-admins`, can see all configured sources within the container service account's existing filesystem permissions. Normal users receive only their explicit scopes. Neither source is automatically granted to new users. Grant each normal user a reviewed scope; existing database grants are retained until explicitly reviewed. Use installer **f > media** to review and enable optional Media and Downloads sources. It persists `FILES_MEDIA_READONLY=yes`, renders both sources with default access disabled, and installs storage boot dependencies on both mounts. The controller includes `media-readonly.yaml` consistently, validates the media mount, and retains separate data/media UUID guards. Both added binds are read-only. Recreate storage explicitly after this step. To withdraw these sources, set `FILES_MEDIA_READONLY=no` in the selected host environment, render, reinstall managed units and recreate storage; review any retained native source grants before re-enabling. Do not mount appdata, secrets, Docker config, SSH keys or host /.
+On fresh wizard installations FileBrowser Quantum exposes the installed Compose stack directory and the personal and shared directories as read-only sources. Existing installations retain their configured folder access. Native administrators, including OIDC members of `homelab-admins`, can see all configured sources within the container service account's existing filesystem permissions. Normal users receive only their explicit scopes. Neither source is automatically granted to new users. Grant each normal user a reviewed scope; existing database grants are retained until explicitly reviewed. Use installer **f > media** to review and enable optional Media and Downloads sources. It persists `FILES_MEDIA_READONLY=yes`, renders both sources with default access disabled, and installs storage boot dependencies on both mounts. The controller includes `media-readonly.yaml` consistently, validates the media mount, and retains separate data/media UUID guards. Both added binds are read-only. Recreate storage explicitly after this step. To withdraw these sources, set `FILES_MEDIA_READONLY=no` in the selected host environment, render, reinstall managed units and recreate storage; review any retained native source grants before re-enabling. Do not mount appdata, secrets, Docker config, SSH keys or host /.
 
 ## Optional Samba
 

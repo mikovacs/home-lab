@@ -35,4 +35,4 @@ Review licensing separately for n8n and Open WebUI, hosted service/account terms
 
 Debian packages follow configured security updates. The terminal base is pinned, while apt package versions can advance at rebuild time; rebuild and review it regularly. Image pins and Compose validation do not prove runtime compatibility or absence of vulnerabilities.
 
-Family Hub uses [Tribu v2026-11-24](https://github.com/itsDNNS/tribu/releases/tag/v2026-11-24), its [MIT license](https://github.com/itsDNNS/tribu/blob/v2026-11-24/LICENSE), official multi-architecture GHCR images, [PostgreSQL](https://www.postgresql.org/docs/16/) and [Valkey](https://valkey.io/topics/). See [Family Hub](family.md) for the runtime, authentication and backup contract.
+Pinn uses the official multi-architecture image pinned to the [1.171.0 release](https://github.com/pinn-shost/pinn/releases/tag/v1.171.0) and its immutable digest. [MIT license](https://github.com/pinn-shost/pinn/blob/v1.171.0/LICENSE).

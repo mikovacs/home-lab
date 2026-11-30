@@ -386,7 +386,7 @@ class SafetyTests(unittest.TestCase):
     def test_rendered_routes_preserve_access_boundaries(self):
         runtime=Path(self.c['RUNTIME_ROOT'])
         for sub in ('traefik','homepage'):(runtime/sub).mkdir(parents=True)
-        self.c.update(REMOTE_APPS='auth,home,files,hooks',REMOTE_READY='yes',ADMIN_CIDRS='10.2.3.0/24')
+        self.c.update(REMOTE_APPS='auth,home,files,hooks,bazarr',COMPOSE_PROFILES='bazarr',REMOTE_READY='yes',ADMIN_CIDRS='10.2.3.0/24')
         h.render(self.c)
         dynamic=json.loads((runtime/'traefik/dynamic.yml').read_text())
         routers=dynamic['http']['routers']
@@ -399,6 +399,8 @@ class SafetyTests(unittest.TestCase):
         self.assertIn('sso@file',routers['remote-home']['middlewares'])
         self.assertNotIn('hooks.',routers['remote-outpost']['rule'])
         self.assertNotIn('files.',routers['remote-outpost']['rule'])
+        self.assertIn('sso@file', routers['remote-bazarr']['middlewares'])
+        self.assertIn('bazarr.', routers['remote-outpost']['rule'])
         self.assertIn('home.',routers['remote-outpost']['rule'])
         ingress=json.loads((runtime/'cloudflared.yml').read_text())['ingress']
         self.assertEqual(ingress[-1],{'service':'http_status:404'})

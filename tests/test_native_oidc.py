@@ -57,9 +57,6 @@ class NativeIdentityTests(unittest.TestCase):
     def test_creation_resume_private_files_and_idempotency(self):
         self.check_creation_resume('files')
 
-    def test_family_provider_resume_preserves_credentials(self):
-        self.check_creation_resume('family')
-
     def check_creation_resume(self, app):
         api = Identity()
         with tempfile.TemporaryDirectory() as temporary:
@@ -80,15 +77,6 @@ class NativeIdentityTests(unittest.TestCase):
             m.apply(api, 'example.test', app, 'key', '', self.review(api, app), path, client)
             self.assertEqual(len(api.writes), count)
             self.assertNotIn(client['clientSecret'], repr(self.review(api, app)))
-
-    def test_family_exact_callback_groups_and_no_logout_wildcard(self):
-        review = self.review(Identity(), 'family')
-        self.assertEqual(review.slug, 'family')
-        self.assertEqual(review.principals, [('group', 'homelab-admins'), ('group', 'family-users')])
-        self.assertEqual(review.desired['redirect_uris'], [{'matching_mode': 'strict',
-            'url': 'https://family.example.test/auth/oidc/callback', 'redirect_uri_type': 'authorization'}])
-        self.assertEqual(review.desired['client_type'], 'confidential')
-        self.assertEqual(review.desired['signing_key'], 'key')
 
     def test_radarr_exact_https_login_logout_and_one_user(self):
         review = self.review(Identity(), 'radarr')

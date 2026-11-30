@@ -11,8 +11,18 @@ import xml.etree.ElementTree as ET
 import homelab as h
 
 PORTS = {'qbittorrent': 8080, 'radarr': 7878, 'sonarr': 8989, 'prowlarr': 9696, 'bazarr': 6767, 'jellyfin': 8096}
-CATEGORIES = {name: '/data/downloads/torrents/complete/' + name for name in ('movies', 'tv')}
-ROOTS = {'radarr': '/data/media/movies', 'sonarr': '/data/media/tv'}
+def library_roots(c):
+    layout = h.media_layout(c)
+    return {'radarr': '/data/' + layout['MOVIES_DIR'], 'sonarr': '/data/' + layout['TV_DIR']}
+
+
+def categories(c):
+    complete = '/data/' + h.media_layout(c)['COMPLETE_DIR']
+    return {name: complete + '/' + name for name in ('movies', 'tv')}
+
+
+ROOTS = library_roots({})
+CATEGORIES = categories({})
 
 
 class NativeHTTPError(h.SafetyError):
@@ -101,10 +111,10 @@ class LocalAPI:
 def plan(qbit, arrs):
     """Read every target before proposing any write; existing conflicting settings stay intact."""
     changes = []
-    categories = qbit.request('GET', '/torrents/categories')
-    h.require(isinstance(categories, dict), 'Invalid qBittorrent categories response')
-    for name, path in CATEGORIES.items():
-        existing = categories.get(name)
+    existing_categories = qbit.request('GET', '/torrents/categories')
+    h.require(isinstance(existing_categories, dict), 'Invalid qBittorrent categories response')
+    for name, path in categories(getattr(qbit, 'c', {})).items():
+        existing = existing_categories.get(name)
         h.require(existing is None or existing.get('savePath') == path,
                   f'Conflicting qBittorrent {name} category; review manually without moving files')
         if existing is None:
@@ -112,7 +122,7 @@ def plan(qbit, arrs):
     for app, api in arrs.items():
         roots = api.request('GET', '/rootfolder')
         h.require(isinstance(roots, list), 'Invalid root folder response')
-        path = ROOTS[app]
+        path = library_roots(getattr(qbit, 'c', {}))[app]
         matches = [x for x in roots if x.get('path', '').rstrip('/') == path]
         h.require(len(matches) <= 1, 'Duplicate media roots require manual review')
         if not matches:

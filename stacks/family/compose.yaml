@@ -1,154 +1,47 @@
 name: homelab-family
 services:
-  postgres:
-    image: postgres:16.11-alpine3.23
-    restart: unless-stopped
+  family:
+    image: ghcr.io/pinn-shost/pinn:1.171.0@sha256:2e9e8a9c4804248ee37b7e319a891f01a3714e9b89ef1bf5a44c2bdd1b0d1c64
+    restart: 'no'
     init: true
-    stop_grace_period: 60s
-    security_opt: &security
-    - no-new-privileges:true
-    logging: &logging
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: '3'
-    mem_limit: 512m
-    cpus: 1.0
-    environment:
-      POSTGRES_DB: tribu
-      POSTGRES_USER: tribu
-      POSTGRES_PASSWORD_FILE: /run/secrets/tribu-db-password
-    secrets:
-    - tribu-db-password
-    volumes:
-    - type: bind
-      source: ${APPDATA_ROOT}/tribu-postgres
-      target: /var/lib/postgresql/data
-      bind:
-        create_host_path: false
-    networks: [db]
-    healthcheck:
-      test: [CMD, pg_isready, -U, tribu, -d, tribu]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-  valkey:
-    image: valkey/valkey:8.1.5-alpine
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 30s
-    security_opt: *security
-    logging: *logging
-    user: '1000:1000'
+    user: ${PUID}:${PGID}
     read_only: true
     cap_drop: [ALL]
-    mem_limit: 128m
-    cpus: 0.5
-    command: [valkey-server, --save, '', --appendonly, 'no', --maxmemory, 96mb, --maxmemory-policy, noeviction]
-    networks: [db]
-    healthcheck:
-      test: [CMD, valkey-cli, ping]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-  backend:
-    image: ghcr.io/itsdnns/tribu-backend:v2026-11-24
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 60s
-    security_opt: *security
-    logging: *logging
-    user: '1000:1000'
-    read_only: true
-    cap_drop: [ALL]
-    mem_limit: 1g
-    cpus: 1.0
-    tmpfs: ['/tmp:rw,noexec,nosuid,size=256m']
-    entrypoint: [python, /homelab/tribu_entrypoint.py]
-    command: [sh, -c, 'alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --no-proxy-headers']
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    entrypoint: [/usr/local/bin/pocketbase]
+    command: [serve, --http=0.0.0.0:3000, --dir=/pb_data, --publicDir=/pb_public, --hooksDir=/pb_hooks, --hooksWatch=false]
     environment:
       TZ: ${TZ}
-      DAV_STORAGE_FOLDER: /tmp/radicale-data
-      REDIS_URL: redis://valkey:6379/0
-      BASE_URL: https://family.${DOMAIN}
-      SECURE_COOKIES: 'true'
-      ALLOW_OPEN_REGISTRATION: 'false'
-      MCP_ENABLED: 'false'
-      CORS_ALLOWED_ORIGINS: https://family.${DOMAIN}
-      CORS_ALLOW_LAN_ORIGINS: 'false'
-      SUBSCRIPTIONS_ALLOW_PRIVATE_NETWORKS: 'false'
-      TRUSTED_PROXY_CIDRS: ''
-    secrets:
-    - tribu-db-password
-    - tribu-jwt-secret
+      PINN_ADRESSE: https://family.${DOMAIN}
+      PINN_PROXY_NETZE: ${TRAEFIK_PROXY_IP:-none}
     volumes:
-    - type: bind
-      source: ${REPO_ROOT}/scripts/lib/tribu_entrypoint.py
-      target: /homelab/tribu_entrypoint.py
-      read_only: true
-      bind:
-        create_host_path: false
-    - type: bind
-      source: ${APPDATA_ROOT}/tribu-backups
-      target: /backups
-      bind:
-        create_host_path: false
-    networks: [db, app, proxy]
-    labels:
-      traefik.enable: 'false'
-    depends_on:
-      postgres:
-        condition: service_healthy
-      valkey:
-        condition: service_healthy
+      - type: bind
+        source: ${APPDATA_ROOT}/pinn-data
+        target: /pb_data
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${APPDATA_ROOT}/pinn-config
+        target: /pinn_konfig
+        bind: {create_host_path: false}
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+    networks: [proxy]
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"]
+      test: [CMD, curl, -fsS, http://127.0.0.1:3000/api/health]
       interval: 30s
       timeout: 5s
       retries: 5
-      start_period: 60s
-  family:
-    image: ghcr.io/itsdnns/tribu-frontend:v2026-11-24
-    restart: unless-stopped
-    init: true
-    stop_grace_period: 30s
-    security_opt: *security
-    logging: *logging
-    cap_drop: [ALL]
-    mem_limit: 512m
-    cpus: 1.0
-    environment:
-      BACKEND_URL: http://backend:8000
-      NEXT_TELEMETRY_DISABLED: '1'
-    networks: [app, proxy]
-    depends_on:
-      backend:
-        condition: service_healthy
-    healthcheck:
-      test: [CMD, node, -e, "require('http').get('http://127.0.0.1:3000/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 60s
     labels:
       traefik.enable: 'true'
       traefik.docker.network: ${PROXY_NETWORK}
       traefik.http.routers.family.rule: Host(`family.${DOMAIN}`)
       traefik.http.routers.family.entrypoints: websecure
-      traefik.http.routers.family.tls: 'true'
       traefik.http.routers.family.tls.certresolver: cloudflare
-      traefik.http.routers.family.middlewares: family-private@file,headers@file
+      traefik.http.routers.family.middlewares: family-private@file,beszel-sso@file,headers@file
       traefik.http.services.family.loadbalancer.server.port: '3000'
 networks:
-  db:
-    internal: true
-  app:
-    internal: true
   proxy:
     external: true
     name: ${PROXY_NETWORK}
-secrets:
-  tribu-db-password:
-    file: ${SECRETS_ROOT}/tribu-db-password
-  tribu-jwt-secret:
-    file: ${SECRETS_ROOT}/tribu-jwt-secret

@@ -55,11 +55,11 @@ def sqlite_check(root):
 
 
 def postgres_check(c, root, database):
-    h.require(database in ('authentik', 'n8n', 'tribu'), 'Choose authentik, n8n or tribu')
+    h.require(database in ('authentik', 'n8n'), 'Choose authentik or n8n')
     # Restic preserves absolute path nesting beneath the staging root.
     dump = root / Path(c['RUNTIME_ROOT']).relative_to('/') / 'dumps' / (database + '.sql')
     h.require(dump.is_file() and dump.stat().st_size > 0, 'Expected staged logical dump is missing or empty')
-    stack = {'authentik': 'identity', 'n8n': 'automation', 'tribu': 'family'}[database]
+    stack = {'authentik': 'identity', 'n8n': 'automation'}[database]
     definition = json.loads(h.compose(c, stack, 'config', '--format', 'json', capture=True))
     image = definition['services']['postgres']['image']
     h.require(image.startswith('postgres:') and image != 'postgres:latest', 'Use the matching pinned PostgreSQL image')
@@ -118,7 +118,7 @@ def postgres_check(c, root, database):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target', required=True)
-    parser.add_argument('--postgres', choices=('authentik', 'n8n', 'tribu'), help='Explicitly start one disposable database import test')
+    parser.add_argument('--postgres', choices=('authentik', 'n8n'), help='Explicitly start one disposable database import test')
     args = parser.parse_args()
     c = h.config()
     root = staged(c, args.target)

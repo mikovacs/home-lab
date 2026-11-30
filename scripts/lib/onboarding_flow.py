@@ -4,9 +4,8 @@ import homelab as h
 
 # Stable task ID, title, installer method, fixed action, manual handbook section.
 TASKS = {
- 'family': [('family-owner', 'Family Hub owner, members and recovery', None, None, 'family'),
-            ('family-native-provider', 'Family Hub native Authentik OIDC', 'native_identity', 'family', 'family-sso'),
-            ('family-acceptance', 'Family Hub daily use, backup and access acceptance', None, None, 'family')],
+ 'family': [('pinn-owner', 'Pinn main admin and family profiles', None, None, 'family'),
+            ('pinn-acceptance', 'Pinn daily use, backup and access', None, None, 'family')],
  'media': [
   ('qbit-owner', 'qBittorrent first login and recovery', None, None, 'qbit'),
   ('qbit-policy', 'Review connection and seeding policy', 'media_setup', 'preferences', 'qbit'),
@@ -47,7 +46,9 @@ def instructions(section, config):
     parts = text.split('\n## ')
     found = [part.partition('\n')[2] for part in parts[1:] if part.partition('\n')[0].split(' ', 1)[0] == section]
     h.require(len(found) == 1, 'Missing manual procedure: ' + section)
-    result = found[0]
+    layout = h.media_layout(config)
+    paths = {'/data/' + default: '/data/' + layout[key] for key, default in h.DEFAULT_LAYOUT.items()}
+    result = re.sub('|'.join(map(re.escape, paths)), lambda match: paths[match.group()], found[0])
     for key in ('DOMAIN', 'LAN_IP', 'LAN_CIDR', 'APPDATA_ROOT', 'SECRETS_ROOT', 'RUNTIME_ROOT'):
         if key in config: result = re.sub(r'\b' + key + r'\b', lambda match: config[key], result)
     return result

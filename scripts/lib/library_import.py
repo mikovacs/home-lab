@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import homelab as h
-from media_setup import ROOTS
+from media_setup import ROOTS, library_roots
 
 
 @dataclass
@@ -22,7 +22,7 @@ class Plan:
 
 def existing_folder(c, app, container_path):
     h.require(app in ROOTS, 'Choose Radarr or Sonarr')
-    root = Path(ROOTS[app])
+    root = Path(library_roots(c)[app])
     path = Path(container_path)
     h.require(path.parent == root and path.name not in ('', '.', '..') and str(path) == container_path,
               'Choose one direct existing title directory below the managed library root')
@@ -43,7 +43,7 @@ def plan(c, api, app, path, external_id, profile):
     profiles = api.request('GET', '/qualityprofile')
     h.require(sum(x.get('id') == profile for x in profiles) == 1, 'Selected native quality profile does not exist')
     roots = api.request('GET', '/rootfolder')
-    h.require(any(x.get('path') == ROOTS[app] for x in roots), 'Register the existing managed root with m > paths first')
+    h.require(any(x.get('path') == library_roots(c)[app] for x in roots), 'Register the existing managed root with m > paths first')
     rows = api.request('GET', endpoint)
     candidates = [x for x in rows if x.get(key) == external_id or x.get('path') == path]
     h.require(len(candidates) <= 1, 'Title ID/path matches multiple native entries; review without edits')
@@ -60,7 +60,7 @@ def plan(c, api, app, path, external_id, profile):
         matches = [x for x in matches if x.get(key) == external_id]
         h.require(len(matches) == 1 and matches[0].get('title'), 'Metadata lookup did not return exactly the selected title ID')
         payload = deepcopy(matches[0]); payload.pop('id', None)
-        payload.update(path=path, rootFolderPath=ROOTS[app], qualityProfileId=profile, monitored=False)
+        payload.update(path=path, rootFolderPath=library_roots(c)[app], qualityProfileId=profile, monitored=False)
         options = {'monitor': 'none', 'ignoreEpisodesWithFiles': True, 'ignoreEpisodesWithoutFiles': True}
         if app == 'radarr': options.update(searchForMovie=False, addMethod='manual')
         else:

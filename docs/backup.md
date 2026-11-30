@@ -1,6 +1,6 @@
 # Backups
 
-Restic runs on the host and saves encrypted application-state snapshots. The default repository is on the secondary data disk. Keep the Restic password and backend recovery credentials somewhere safe **off this server**.
+Restic runs on the host and saves encrypted application-state snapshots. The default repository is under DATA_ROOT. With single or external-media storage this is on the system disk; keep a second copy on independent storage. Keep the Restic password and backend recovery credentials somewhere safe **off this server**.
 
 ## What is saved
 
@@ -57,4 +57,4 @@ For an offsite backend, set `RESTIC_REPOSITORY` in the selected host environment
 
 Initialize each destination deliberately. If you replicate snapshots to another repository, use supported Restic operations and check recovery at that destination. Never point a synchronization or cleanup job at the retained media library.
 
-The optional `family` stack adds a quiesced `tribu.sql` dump, PostgreSQL appdata, native exports and stable file secrets. Staged verification supports `--postgres tribu`; see [Family Hub recovery](family.md#boot-backup-and-recovery).
+The family stack stores Pinn SQLite databases, uploads and configuration in appdata. The backup stops the writer before taking its snapshot. Verify SQLite on staged copies and check the household in an isolated restore. See [Pinn recovery](family.md).

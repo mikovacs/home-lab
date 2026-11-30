@@ -1,30 +1,33 @@
 # HomeLab
 
-A home server built on Debian 13 and Docker Compose. It provides Jellyfin and media tools, a browser-based file manager, a dashboard, automation and monitoring. You choose which applications to run. Cloudflare Tunnel and local AI are optional.
+A home server built on Debian 13 and Docker Compose. It provides Jellyfin and media tools, a browser-based file manager, a dashboard, automation and monitoring. The complete household installation includes Pinn and local AI. You choose which applications to publish through Cloudflare Tunnel.
 
 The Bash entrypoint opens an interactive Python installer. It downloads a published GitHub release, prepares the host and starts your selected services. Settings, passwords and application data stay outside the source directory, so source updates do not replace them.
 
 ## Start here
 
-1. Install Debian 13 manually. Disconnect the external media disk while installing the OS and formatting the internal disks.
+For a new server with one disk, an additional media disk, or separate data and media disks, follow the [Hungarian first-installation PDF](output/pdf/homelab-elso-telepites-hu.pdf). Press **n** in the wizard to start or resume the guided installation.
+
+1. Install Debian 13 manually. Disconnect any drives holding existing data before installing the OS on the intended system disk.
 2. Set up a non-root administrator, sudo and SSH access. Reconnect the media disk after OS installation.
 3. Follow the [installation guide](docs/installation.md) to download and verify the release installer, then run:
 
    ```sh
-   sudo bash install.sh --repo mikovacs/home-lab --private
+   sudo bash install.sh --repo mikovacs/home-lab
    ```
 
 4. Work through the menu: host settings, Docker, existing storage, credentials, identity/DNS, then applications.
-5. Use **u** to create named users and select [application groups](docs/users.md), and **e** for [iCloud custom-domain mail](docs/email.md).
-6. Finish each application's first-login setup and the [installation checks](docs/installation-checks.md). Enable remote access and scheduled backups only when their setup is complete.
+5. Prepare the [ttyd SSH credentials](docs/remote-access.md#tailscale-and-private-terminal). At application selection, accept **household** to install all application stacks including Pinn, Ollama/Open WebUI and ttyd. This selection includes Bazarr and Dockge.
+6. Use **u** to create named users and select [application groups](docs/users.md), and **e** for [iCloud custom-domain mail](docs/email.md).
+7. Finish each application's first-login setup and the [installation checks](docs/installation-checks.md). Enable remote access and scheduled backups only when their setup is complete.
 
-Download the installer from [GitHub Releases](https://github.com/mikovacs/home-lab/releases). For this private repository, sign in to download the assets and supply a read-only release-access token when prompted. If using a public fork, change the repository name and omit `--private`.
+Download the installer from [GitHub Releases](https://github.com/mikovacs/home-lab/releases). The release assets are public and can be downloaded without GitHub credentials.
 
-You need a published release, an existing ext4 media disk, a separate ext4 data disk, and a domain managed through Cloudflare DNS for the supplied HTTPS configuration. Cloudflare Tunnel is optional even when Cloudflare DNS is used for certificates. See [manual OS setup](docs/os-installation.md) and [hardware requirements](docs/hardware.md).
+You need a published release, ext4 storage in one of the supported [layouts](docs/storage.md), and a domain managed through Cloudflare DNS for the supplied HTTPS configuration. Cloudflare Tunnel is optional even when Cloudflare DNS is used for certificates. See [manual OS setup](docs/os-installation.md) and [hardware requirements](docs/hardware.md).
 
 Before reinstalling an existing server, follow [configuration cleanup](docs/reinstall-cleanup.md) and the [reinstallation guide](docs/reinstall-guide.md).
 
-The installer never formats or repairs disks, reorganizes the media library or recursively changes its permissions. Applications can write only to their assigned paths. Jellyfin read media without write access.
+The installer never formats or repairs disks, reorganizes the media library or recursively changes its permissions. Applications can write only to their assigned paths. Jellyfin reads media without write access.
 
 ## What you can use
 
@@ -35,17 +38,22 @@ Replace `DOMAIN` with your configured domain. These addresses work after the cor
 | Dashboard | Homepage — `https://home.DOMAIN` |
 | Server files | FileBrowser Quantum — `https://files.DOMAIN` |
 | Movies and TV | Jellyfin — `https://jellyfin.DOMAIN`; [library setup](docs/media.md) |
-| Media management | Radarr, Sonarr, Prowlarr and qBittorrent; optional Bazarr |
+| Media management | Radarr, Sonarr, Prowlarr and qBittorrent and Bazarr |
+| Family calendar, shopping and chores | [Pinn](docs/family.md) — `https://family.DOMAIN` |
 | Accounts and MFA | Authentik — `https://auth.DOMAIN` |
 | Automation | n8n — `https://n8n.DOMAIN` |
 | Availability | Uptime Kuma — `https://status.DOMAIN` |
 | Host metrics | Beszel — `https://monitor.DOMAIN`; host agent setup required |
 | Local DNS | AdGuard — `https://adguard.DOMAIN` |
-| Optional administration | Private Dockge and SSH-based web terminal |
-| Optional local AI | Ollama and Open WebUI — `https://ai.DOMAIN` |
+| Administration | Private Dockge and SSH-based web terminal |
+| Local AI | Ollama and Open WebUI — `https://ai.DOMAIN` |
 | Backups | Restic on the host, with optional systemd timers |
 
-FileBrowser provides browsing, upload, download, copy, move, rename and delete for the configured personal and shared folders. It does not expose the whole server filesystem. See [dashboard and file management](docs/management.md).
+New wizard installations use FileBrowser to inspect the Compose stack files and the configured personal and shared directories read-only. Choose **f > media** to add the existing media and downloads after verifying their mount. [File management](docs/management.md)
+
+For a household owner, assign `homelab-admins` in **u** and complete native owner setup for applications with separate accounts. Use individual application groups for other users. [Account and permission guide](docs/users.md)
+
+For remote use, publish the selected media tools and `auth` through Cloudflare Tunnel. Use Tailscale for Dockge and ttyd. For VPN-free Jellyfin playback, use a DNS-only record and forward WAN TCP 443 to the dedicated Traefik listener on LAN TCP 9443. This requires reachable public IPv4. [Remote setup and playback checks](docs/remote-access.md)
 
 ## Everyday use
 
@@ -57,7 +65,7 @@ sudo env HOMELAB_ENV_FILE=/etc/homelab/host.env make logs STACK=storage
 sudo env HOMELAB_ENV_FILE=/etc/homelab/host.env make backup
 ```
 
-See [daily operation](docs/operations.md) for starting and stopping stacks, reboot behavior and logs. FileBrowser, Homepage and AI need explicit startup after reboot. Media can use the supplied mount-dependent boot service.
+See [daily operation](docs/operations.md) for starting and stopping stacks, reboot behavior and logs. Enable the installer’s mount-dependent boot units for the selected media, FileBrowser, Homepage and AI stacks.
 
 Backups include application state, configuration and secrets. They **do not include personal/shared files, media, downloads or AI model weights**. See [backup](docs/backup.md) before relying on them, and keep the [recovery guide](docs/disaster-recovery.md) and backup password available off the server.
 
@@ -83,5 +91,3 @@ Backups include application state, configuration and secrets. They **do not incl
 - `tests/`: automated checks and opt-in Docker tests.
 
 CI checks the source and packages releases. It never deploys the server.
-
-Optional [Family Hub (Tribu)](docs/family.md) adds a private household calendar, shopping, meals and chores through the `family` installer selection.

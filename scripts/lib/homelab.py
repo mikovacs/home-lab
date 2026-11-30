@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 STACKS = ('infrastructure', 'identity', 'media', 'storage', 'automation', 'family',
@@ -22,21 +23,43 @@ CORE = ('infrastructure', 'identity', 'monitoring', 'management')
 # MemTotal excludes reserved RAM. Allow 512 MiB of reservations on an 8 GiB host.
 # This is an eligibility floor, not a guarantee that a model fits available RAM.
 AI_MIN_VISIBLE_RAM_MIB = 7680
-MEDIA_DIRS = ('media/movies', 'media/tv', 'downloads/torrents/complete/movies',
-              'downloads/torrents/complete/tv', 'downloads/torrents/incomplete')
+from mount_guard import DEFAULT_LAYOUT, media_layout, required_dirs
+
+MEDIA_DIRS = required_dirs({})
 SECRET_NAMES = ('authentik-db-password', 'authentik-secret-key', 'n8n-db-password',
-                'n8n-encryption-key', 'tribu-db-password', 'tribu-jwt-secret', 'webui-secret-key', 'restic-password')
+                'n8n-encryption-key', 'webui-secret-key', 'restic-password')
 STACK_SECRETS = {'infrastructure': ('cloudflare-dns-token', 'admin-htpasswd'),
                  'identity': ('authentik-db-password', 'authentik-secret-key'),
                  'automation': ('n8n-db-password', 'n8n-encryption-key'),
-                 'family': ('tribu-db-password', 'tribu-jwt-secret'),
                  'ai': ('webui-secret-key',), 'remote-access': ('admin-htpasswd',),
                  'monitoring': ('admin-htpasswd',)}
 APPS = {'traefik': 0, 'adguard-conf': 0, 'adguard-work': 0,
         'authentik-postgres': 70, 'authentik-data': 1000, 'authentik-templates': 1000,
-        'tribu-postgres': 70, 'tribu-backups': 1000, 'n8n-postgres': 70, 'n8n': 1000, 'radarr': None, 'sonarr': None,
+        'pinn-data': None, 'pinn-config': None, 'n8n-postgres': 70, 'n8n': 1000, 'radarr': None, 'sonarr': None,
         'prowlarr': None, 'qbittorrent': None, 'bazarr': None, 'jellyfin': None, 'files': None,
         'kuma': 0, 'beszel': 0, 'homepage': None, 'dockge': 0, 'webui': 0}
+
+
+class TunnelRoute(NamedTuple):
+    stack: str
+    origin: str
+    forward_auth: bool
+
+
+TUNNEL_ROUTES = {
+    'auth': TunnelRoute('identity', 'http://server:9000', False),
+    'home': TunnelRoute('management', 'http://homepage:3000', True),
+    'files': TunnelRoute('storage', 'http://files:8080', False),
+    'radarr': TunnelRoute('media', 'http://radarr:7878', True),
+    'sonarr': TunnelRoute('media', 'http://sonarr:8989', True),
+    'prowlarr': TunnelRoute('media', 'http://prowlarr:9696', True),
+    'bazarr': TunnelRoute('media', 'http://bazarr:6767', True),
+    'torrent': TunnelRoute('media', 'http://qbittorrent:8080', True),
+    'n8n': TunnelRoute('automation', 'http://n8n:5678', True),
+    'ai': TunnelRoute('ai', 'http://webui:8080', True),
+    'status': TunnelRoute('monitoring', 'http://kuma:3001', True),
+    'hooks': TunnelRoute('automation', 'http://n8n:5678', False),
+}
 
 
 class SafetyError(RuntimeError):
@@ -107,8 +130,49 @@ def configuration_directory(c, canonical=True):
     return path
 
 
+def system_roles(c):
+    layout = c.get('STORAGE_LAYOUT', 'separate')
+    roles = {'single': ('DATA', 'MEDIA'), 'external-media': ('DATA',), 'separate': ()}
+    require(layout in roles, 'Choose single, external-media or separate storage')
+    return roles[layout]
+
+
+def system_directory(c, role, *, allow_missing=False):
+    path = safe_path(c[role + '_ROOT'])
+    require(Path('/srv') in path.parents, 'System-disk storage must use dedicated directories beneath /srv')
+    ancestor = path
+    while not ancestor.exists():
+        ancestor = ancestor.parent
+    require(ancestor.is_dir() and (allow_missing or ancestor == path), f'Missing system-disk directory: {path}')
+    info = json.loads(run(['findmnt', '--json', '--target', str(ancestor), '-o', 'TARGET,UUID,FSTYPE,OPTIONS'],
+                          capture=True))['filesystems']
+    uuid = c[role + '_UUID']
+    require(len(info) == 1 and info[0]['target'] == '/' and info[0]['uuid'] == uuid
+            and info[0]['fstype'] == 'ext4' and 'rw' in info[0]['options'].split(','),
+            f'{path} must reside on the recorded writable Debian ext4 root filesystem')
+    device = Path('/dev/disk/by-uuid') / uuid
+    require(device.is_block_device() and device.stat().st_rdev == ancestor.stat().st_dev == Path('/').stat().st_dev,
+            'System filesystem UUID device mismatch')
+    return path
+
+
+def storage_root(c, role, *, media=False):
+    if role in system_roles(c):
+        return system_directory(c, role)
+    if media:
+        return mounted(c[role + '_ROOT'], c[role + '_UUID'], media=True)
+    return mounted(c[role + '_ROOT'], c[role + '_UUID'])
+
+
 def validate_paths(c, check_config_canonical=True):
+    roles = system_roles(c)
+    for role in roles:
+        require(Path('/srv') in Path(c[role + '_ROOT']).parents, 'Choose a dedicated directory beneath /srv')
+    if len(roles) == 2:
+        require(c['DATA_UUID'] == c['MEDIA_UUID'], 'Single-disk roles must reference the same filesystem')
     configured_profiles(c)
+    media_layout(c)
+    require(c.get('FILES_INSPECT_ONLY', 'false') in ('true', 'false'), 'FILES_INSPECT_ONLY must be true or false')
     require(c.get('FILES_MEDIA_READONLY', 'no') in ('yes', 'no'), 'FILES_MEDIA_READONLY must be yes or no')
     require(c.get('JELLYFIN_PUBLIC_ENABLED', 'no') in ('yes', 'no'),
             'JELLYFIN_PUBLIC_ENABLED must be yes or no')
@@ -147,8 +211,8 @@ def mounted(path, uuid, *, media=False):
 
 
 def check_media(c):
-    root = mounted(c['MEDIA_ROOT'], c['MEDIA_UUID'], media=True)
-    for rel in MEDIA_DIRS:
+    root = storage_root(c, 'MEDIA', media=True)
+    for rel in required_dirs(c):
         p = root / rel
         require(p.is_dir() and p.resolve() == p, f'Missing/redirected media directory: {p}')
         require(p.stat().st_dev == root.stat().st_dev, f'Cross-filesystem path: {p}')
@@ -162,7 +226,7 @@ def check_media(c):
     require(free >= int(c['MIN_MEDIA_FREE_GIB']) * 1024**3, 'Insufficient free media storage')
     print(f'Media UUID verified; {free // 1024**3} GiB free; common filesystem supports hardlinks.')
     # Only metadata reads; never create a probe link or enumerate entire libraries.
-    for rel in ('media/movies','media/tv'):
+    for rel in required_dirs(c)[:2]:
         with os.scandir(root / rel) as entries:
             first = next(entries, None)
             print(rel + ': ' + ('visible entries' if first else 'empty'))
@@ -211,8 +275,11 @@ def compose(c, stack, *args, dry=False, capture=False, stdin_text=None):
         if override:
             cmd += ['-f', ROOT / 'stacks' / stack / override]
     require(c.get('FILES_MEDIA_READONLY', 'no') in ('yes', 'no'), 'FILES_MEDIA_READONLY must be yes or no')
+    if stack == 'storage' and c.get('FILES_INSPECT_ONLY') == 'true':
+        cmd += ['-f', ROOT / 'stacks/storage/inspect.yaml']
     if stack == 'storage' and c.get('FILES_MEDIA_READONLY', 'no') == 'yes':
-        cmd += ['-f', ROOT / 'stacks/storage/media-readonly.yaml']
+        overlay = 'media-readonly.yaml' if media_layout(c) == DEFAULT_LAYOUT else 'libraries-readonly.yaml'
+        cmd += ['-f', ROOT / 'stacks/storage' / overlay]
     if stack == 'media' and c.get('JELLYFIN_ACCELERATION', 'no') == 'yes':
         require(re.fullmatch(r'/dev/dri/renderD[0-9]+', c.get('DRI_PATH', '')) and c.get('RENDER_GID', '').isdigit(),
                 'Configure the reviewed single render node and group first')
@@ -264,7 +331,7 @@ def prepare(c, dry=False):
     for name, uid in APPS.items():
         mkdir_new(Path(c['APPDATA_ROOT'])/name, int(c['PUID']) if uid is None else uid,
                   int(c['PGID']) if uid is None else uid,
-                  mode=0o700 if name.startswith('tribu-') else 0o750)
+                  mode=0o700 if name.startswith('pinn-') else 0o750)
     for sub in ('traefik','beszel','homepage','dumps','restore'):
         mkdir_new(Path(c['RUNTIME_ROOT'])/sub, int(c['PUID']) if sub=='homepage' else 0,
                   int(c['PGID']) if sub=='homepage' else 0, 0o755 if sub in ('traefik','beszel','homepage') else 0o700)
@@ -276,7 +343,7 @@ def prepare(c, dry=False):
         require(p.resolve() == env_file().resolve(), f'{p}: must link to the selected host environment file')
     # Secondary data directories only when the configured filesystem is already mounted.
     if c['DATA_UUID'] != 'SET_ME':
-        data = mounted(c['DATA_ROOT'],c['DATA_UUID'])
+        data = storage_root(c, 'DATA')
         for sub in ('files','shared','ai/models','backups','.usage'):
             mkdir_new(data/sub,int(c['PUID']),int(c['PGID']))
     render(c)
@@ -298,7 +365,7 @@ def generate_secrets(c, dry=False):
         if not p.exists():
             atomic(p, secrets.token_hex(32)+'\n', 0o600)
             # Native file-secret consumers run as UID 1000; parent stays root-only.
-            if name in ('authentik-db-password','authentik-secret-key','n8n-db-password','n8n-encryption-key','tribu-db-password','tribu-jwt-secret'):
+            if name in ('authentik-db-password','authentik-secret-key','n8n-db-password','n8n-encryption-key'):
                 os.chown(p,1000,1000)
     print('Generated missing secrets. Add cloudflare-dns-token, admin-htpasswd and optional tunnel-credentials manually.')
 
@@ -351,26 +418,22 @@ def render(c):
             'service': 'jellyfin-public', 'middlewares': ['headers@file']}
         dynamic['http']['services']['jellyfin-public'] = {
             'loadBalancer': {'servers': [{'url': 'http://jellyfin:8096'}]}}
-    allowed = {'auth':('http://server:9000',[]),'home':('http://homepage:3000',['sso@file']),
-               'files':('http://files:8080',[]),'radarr':('http://radarr:7878',['sso@file']),
-               'sonarr':('http://sonarr:8989',['sso@file']),'prowlarr':('http://prowlarr:9696',['sso@file']),
-               'torrent':('http://qbittorrent:8080',['sso@file']),'n8n':('http://n8n:5678',['sso@file']),
-               'ai':('http://webui:8080',['sso@file']),'status':('http://kuma:3001',['sso@file']),
-               'hooks':('http://n8n:5678',[]),'family':('http://family:3000',[])}
     remote = [x.strip() for x in c['REMOTE_APPS'].split(',') if x.strip()]
-    require('family' not in remote or 'auth' in remote, 'Family SSO requires auth in REMOTE_APPS')
+    require('bazarr' not in remote or ('bazarr' in configured_profiles(c) and 'auth' in remote),
+            'Remote Bazarr requires its profile and auth route')
     require(len(remote)==len(set(remote)), 'Duplicate remote application')
-    require(set(remote) <= set(allowed), 'Forbidden remote app (private admin and media streaming cannot be exported)')
+    require(set(remote) <= set(TUNNEL_ROUTES), 'Forbidden remote app (private admin and media streaming cannot be exported)')
     require(not remote or c['REMOTE_READY']=='yes' and c['IDENTITY_READY']=='yes', 'Complete identity/endpoint setup before remote exposure')
     ingress=[]
     for name in remote:
-        url, mids = allowed[name]
+        route = TUNNEL_ROUTES[name]
+        mids = ['sso@file'] if route.forward_auth else []
         host = name+'.'+c['DOMAIN']
         rule = 'Host(`'+host+'`)'
         if name=='hooks':
             rule += ' && PathPrefix(`/webhook/`)'
         dynamic['http']['routers']['remote-'+name] = {'entryPoints':['tunnel'],'rule':rule,'service':'remote-'+name,'tls':{},'middlewares':['headers@file']+mids}
-        dynamic['http']['services']['remote-'+name] = {'loadBalancer':{'servers':[{'url':url}]}}
+        dynamic['http']['services']['remote-'+name] = {'loadBalancer':{'servers':[{'url':route.origin}]}}
         ingress.append({'hostname':host,'service':'https://traefik:8443','originRequest':{'originServerName':host,'httpHostHeader':host}})
     dynamic['http']['routers']['local-hooks']={'entryPoints':['websecure'],'rule':'Host(`hooks.'+c['DOMAIN']+'`) && PathPrefix(`/webhook/`)','tls':{'certResolver':'cloudflare'},'service':'hooks','middlewares':['headers@file']}
     dynamic['http']['services']['hooks']={'loadBalancer':{'servers':[{'url':'http://n8n:5678'}]}}
@@ -383,7 +446,7 @@ def render(c):
         'rule':'Host(`monitor.'+c['DOMAIN']+'`) && PathPrefix(`/outpost.goauthentik.io/`)',
         'priority':1100,'tls':{'certResolver':'cloudflare'},'service':'outpost',
         'middlewares':['private@file','headers@file']}
-    remote_sso=[name for name in remote if 'sso@file' in allowed[name][1]]
+    remote_sso=[name for name in remote if TUNNEL_ROUTES[name].forward_auth]
     if remote_sso:
         dynamic['http']['routers']['remote-outpost']={'entryPoints':['tunnel'],'rule':'('+ ' || '.join('Host(`'+x+'.'+c['DOMAIN']+'`)' for x in remote_sso)+') && PathPrefix(`/outpost.goauthentik.io/`)','priority':1000,'tls':{},'service':'outpost'}
     atomic(runtime/'traefik'/'dynamic.yml',json.dumps(dynamic,indent=2)+'\n',0o644)
@@ -397,10 +460,17 @@ def render(c):
                                 'oidc':{'enabled':False}}}}
     require(c.get('FILES_MEDIA_READONLY', 'no') in ('yes', 'no'), 'FILES_MEDIA_READONLY must be yes or no')
     if c.get('FILES_MEDIA_READONLY', 'no') == 'yes':
-        files['server']['sources'] += [
-            {'path': '/srv/media', 'name': 'Media', 'config': {'defaultEnabled': False}},
-            {'path': '/srv/downloads', 'name': 'Downloads', 'config': {'defaultEnabled': False}},
-        ]
+        if media_layout(c) != DEFAULT_LAYOUT:
+            files['server']['sources'] += [
+                {'path': '/srv/' + name.lower(), 'name': name, 'config': {'defaultEnabled': False}}
+                for name in ('Movies', 'TV', 'Complete', 'Incomplete')]
+        else:
+            files['server']['sources'] += [
+                {'path': '/srv/media', 'name': 'Media', 'config': {'defaultEnabled': False}},
+                {'path': '/srv/downloads', 'name': 'Downloads', 'config': {'defaultEnabled': False}},
+            ]
+    if c.get('FILES_INSPECT_ONLY') == 'true':
+        files['server']['sources'].append({'path': '/srv/stacks', 'name': 'Stacks', 'config': {'defaultEnabled': False}})
     oidc=Path(c['SECRETS_ROOT'])/'files-oidc.json'
     if (Path(c['SECRETS_ROOT'])/'files-bootstrap.json').exists():
         from files_setup import bootstrap_credentials
@@ -419,8 +489,10 @@ def render(c):
     services=[]
     groups={'Media':['jellyfin','radarr','sonarr','prowlarr','torrent'],'Storage':['files'],'Automation':['n8n'],'Family':['family'],
             'Artificial intelligence':['ai'],'Monitoring':['status','monitor'],'Infrastructure':['auth','adguard','traefik'],'Administration':['docker','terminal']}
+    if 'bazarr' in configured_profiles(c):
+        groups['Media'].append('bazarr')
     for group,names in groups.items():
-        services.append({group:[{('Family Hub' if n == 'family' else n):{'href':f'https://{n}.{c["DOMAIN"]}','description':('Calendar, shopping, meals and chores' if n == 'family' else n)}} for n in names]})
+        services.append({group:[{('Pinn' if n == 'family' else n):{'href':f'https://{n}.{c["DOMAIN"]}','description':('Calendar, shopping, meals and chores' if n == 'family' else n)}} for n in names]})
     hp = runtime/'homepage'
     atomic(hp/'services.yaml',json.dumps(services,indent=2)+'\n',0o644)
     atomic(hp/'settings.yaml',json.dumps({'title':'HomeLab','theme':'dark'})+'\n',0o644)
@@ -443,16 +515,16 @@ def gates(c, stack):
             from acceleration import validate as validate_acceleration
             validate_acceleration(c)
         else:
-            mounted(c['DATA_ROOT'],c['DATA_UUID'])
-    if stack in ('media','storage','automation','management','ai'):
+            storage_root(c, 'DATA')
+    if stack in ('media','storage','automation','management','ai','family'):
         require(c['IDENTITY_READY']=='yes', 'Configure Authentik providers, MFA and policies; set IDENTITY_READY=yes')
     if stack=='remote-access':
         require(c['ADMIN_SSH_USER'] not in ('SET_ME','root') and c['ADMIN_SSH_HOST']!='SET_ME', 'Configure non-root SSH target')
         for name in ('id_ed25519','known_hosts'):
             require((Path(c['SECRETS_ROOT'])/'terminal-ssh'/name).is_file(), 'Provision pinned terminal SSH credentials')
     if stack=='family':
-        total = int(re.search(r'MemTotal:\s+(\d+)', Path('/proc/meminfo').read_text())[1]) // 1024
-        require(total >= 3584, 'Family Hub requires a 4 GiB-class host; reserve 2 GiB for this stack')
+        require(not (Path(c['APPDATA_ROOT'])/'tribu-postgres/PG_VERSION').exists(),
+                'Existing Tribu database detected. Back up and stop the old release, then archive its database directory before starting Pinn. See docs/family.md')
     if stack=='ai':
         total = int(re.search(r'MemTotal:\s+(\d+)',Path('/proc/meminfo').read_text())[1])//1024
         require(total>=AI_MIN_VISIBLE_RAM_MIB,
@@ -474,7 +546,7 @@ def deploy(c, stack, dry=False):
         wait_for_files_oidc(c, dry=dry)
         from files_setup import require_initial_owner
         require_initial_owner(c)
-    if stack in ('ai', 'family') and (Path(c['SECRETS_ROOT']) / (stack + '-oidc.json')).is_file():
+    if stack == 'ai' and (Path(c['SECRETS_ROOT']) / (stack + '-oidc.json')).is_file():
         from startup import wait_for_provider
         wait_for_provider(c, stack, dry=dry)
     timeout = start_timeout(c)
@@ -515,11 +587,17 @@ def health(c,stack=None):
 def configure_storage(c, dry=False, confirmed=False):
     lines=[]
     for prefix in ('MEDIA','DATA'):
+        if prefix in system_roles(c):
+            system_directory(c, prefix)
+            continue
         uuid=c[prefix+'_UUID']; path=c[prefix+'_ROOT']
         mounted(path,uuid,media=True)
         # Nonzero passno schedules boot-time fsck, whose default can repair data.
         # Filesystem repair is an explicit manual operation, including on media.
         lines.append(f'UUID={uuid} {path} ext4 defaults,nofail,x-systemd.device-timeout=10s 0 0')
+    if not lines:
+        print('Both directories use the verified Debian filesystem. No fstab entries are needed.')
+        return
     proposal='\n'.join(lines)+'\n'
     print('Proposed fstab additions:\n'+proposal)
     if dry:
@@ -592,12 +670,12 @@ def restic_environment(c):
 
 def backup(c,dry=False,check=False,prune=False,init=False):
     root_only() if not dry else None
-    mounted(c['DATA_ROOT'],c['DATA_UUID'])
+    storage_root(c, 'DATA')
     repo=c['RESTIC_REPOSITORY']
     require(repo != c['MEDIA_ROOT'] and not repo.startswith(c['MEDIA_ROOT']+'/'),'Backup repository must not target media')
     if repo.startswith('/'):
         p=safe_path(repo)
-        require(Path(c['DATA_ROOT']) in p.parents,'Local Restic repository must be on the verified secondary disk')
+        require(Path(c['DATA_ROOT']) in p.parents,'Local Restic repository must be beneath the verified data directory')
     password=Path(c['SECRETS_ROOT'])/'restic-password'
     require(password.is_file(),'Missing restic-password')
     env=restic_environment(c)
@@ -626,7 +704,7 @@ def backup(c,dry=False,check=False,prune=False,init=False):
             writers=[s for s in services if s not in ('postgres','socket-proxy','cloudflared')]
             if writers:
                 compose(c,n,'stop',*writers,dry=dry)
-        for n,db in [('identity','authentik'),('automation','n8n'),('family','tribu')]:
+        for n,db in [('identity','authentik'),('automation','n8n')]:
             if 'postgres' in active[n]:
                 if dry:
                     print('DRY RUN: pg_dump',n)
@@ -656,7 +734,7 @@ def backup(c,dry=False,check=False,prune=False,init=False):
             if not services: continue
             try:
                 if n=='media' or (n=='storage' and c.get('FILES_MEDIA_READONLY', 'no') == 'yes'): check_media(c)
-                if n in ('storage','management','ai'): mounted(c['DATA_ROOT'],c['DATA_UUID'])
+                if n in ('storage','management','ai'): storage_root(c, 'DATA')
                 compose(c,n,'start','--wait','--wait-timeout',timeout,*services,dry=dry)
             except (OSError,ValueError,SafetyError,subprocess.CalledProcessError) as exc:
                 print(f'ERROR: {n} not restarted: {exc}',file=sys.stderr)
@@ -675,7 +753,7 @@ def restore(c,snapshot,target,dry=False):
     if c['RESTIC_REPOSITORY'].startswith('/'):
         repo=safe_path(c['RESTIC_REPOSITORY'])
         require(Path(c['DATA_ROOT']) in repo.parents,'Local restore repository must be on verified data storage')
-        mounted(c['DATA_ROOT'],c['DATA_UUID'])
+        storage_root(c, 'DATA')
     run(['restic','restore',snapshot,'--target',str(p),'--verify'],env=env,dry=dry)
     print('Staged only. Follow docs/disaster-recovery.md; live data and media are never overwritten.')
 
@@ -689,7 +767,7 @@ def guard(c,dry=False):
         # the controller. Stop it conservatively as well; never assume it is absent.
         bad.extend(['media','storage'])
     try:
-        mounted(c['DATA_ROOT'],c['DATA_UUID'])
+        storage_root(c, 'DATA')
     except (OSError,SafetyError,subprocess.CalledProcessError):
         bad.extend(['storage','management','ai'])
     errors=[]
@@ -788,11 +866,17 @@ def probe_ext4_uuid(uuid):
 
 def mount_storage(c, dry=False, confirmed=False):
     """Mount identified existing filesystems; never create or repair a filesystem."""
-    require(c['MEDIA_UUID'] != c['DATA_UUID'], 'Media and secondary data need different UUIDs')
+    roles = system_roles(c)
+    require((c['MEDIA_UUID'] == c['DATA_UUID']) == (len(roles) == 2),
+            'Data and media need different UUIDs unless both use the system disk')
     todo = []
     for prefix in ('DATA', 'MEDIA'):
         uuid, path = c[prefix + '_UUID'], safe_path(c[prefix + '_ROOT'])
         require(uuid != 'SET_ME', 'Set discovered storage UUIDs first')
+        if prefix in roles:
+            system_directory(c, prefix, allow_missing=True)
+            print(f'{prefix}: dedicated directory {path} on Debian filesystem {uuid}')
+            continue
         probe_ext4_uuid(uuid)
         try:
             run(['findmnt', '--json', '--mountpoint', str(path)], capture=True)
@@ -815,16 +899,20 @@ def mount_storage(c, dry=False, confirmed=False):
         todo.append((uuid, path))
     for uuid, path in todo:
         print(f'Proposed mount: UUID={uuid} -> {path} (existing ext4, read/write)')
-    if dry or not todo:
+    if dry or not (todo or roles):
         return
-    require(confirmed, 'Mounting requires --confirm-storage after reviewing both disk identities')
+    require(confirmed, 'Applying storage requires --confirm-storage after reviewing the assignments')
     root_only()
     # Finish discovery for both devices before creating mount points or mounting anything.
+    for role in roles:
+        path = system_directory(c, role, allow_missing=True)
+        mkdir_new(path, mode=0o755)
+        system_directory(c, role)
     for uuid, path in todo:
         mkdir_new(path, mode=0o755)
         run(['mount', '-t', 'ext4', '-o', 'rw', 'UUID=' + uuid, str(path)])
         mounted(str(path), uuid, media=True)
-    print('Mounted existing filesystems. Persist verified mounts separately with configure-storage.')
+    print('Storage assignments verified. Run configure-storage for any separate mounts.')
 
 
 def configure_network(c, dry=False):
@@ -838,12 +926,16 @@ def configure_network(c, dry=False):
 def setup_fresh(c, dry=False):
     """Prepare new application state; recorded partial preparation can be resumed."""
     require(c['REPO_ROOT'] == str(ROOT), 'REPO_ROOT must match checkout')
-    mounted(c['DATA_ROOT'], c['DATA_UUID'])
+    storage_root(c, 'DATA')
     check_media(c)
     runtime, appdata = Path(c['RUNTIME_ROOT']), Path(c['APPDATA_ROOT'])
     marker = runtime / 'install-state.json'
     identity = {key: c[key] for key in ('REPO_ROOT', 'APPDATA_ROOT', 'RUNTIME_ROOT',
                 'SECRETS_ROOT', 'DATA_ROOT', 'DATA_UUID', 'MEDIA_ROOT', 'MEDIA_UUID', 'PUID', 'PGID')}
+
+    if system_roles(c):
+        identity['STORAGE_LAYOUT'] = c['STORAGE_LAYOUT']
+    identity.update({k: v for k, v in media_layout(c).items() if v != DEFAULT_LAYOUT[k]})
 
     def check_state():
         if marker.exists():

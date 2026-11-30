@@ -60,7 +60,7 @@ class InstallerTests(unittest.TestCase):
             wizard=ui.Wizard(directory)
             values=h.read_env(ROOT/'.env.example'); values['RESTIC_REPOSITORY']=repository
             def prompt(label,default='',validate=None):
-                overrides={'Service domain':'lab.test','Reserved server':'192.168.20.2',
+                overrides={'Storage layout': 'separate', 'Service domain':'lab.test','Reserved server':'192.168.20.2',
                            'LAN interface':'eth0','Actual LAN':'192.168.20.0/24',
                            'Certificate contact':'admin@lab.test','DATA_UUID':'data-123',
                            'MEDIA_UUID':'media-456','Existing non-root':'audit-admin'}
@@ -385,6 +385,20 @@ class InstallerTests(unittest.TestCase):
                 enabled = [call.args[0][-1] for call in run.call_args_list]
                 self.assertEqual(set(enabled), {f'homelab-{stack}.service' for stack in selected})
 
+    def test_household_preset_reviews_ai_and_private_admin_before_start(self):
+        wizard = ui.Wizard(self.base)
+        wizard.state['completed'] = ['identity']
+        def choose(label, default):
+            self.assertEqual(default, 'household')
+            return default
+        with patch.object(wizard, 'c', return_value=self.values()), patch.object(ui, 'prompt', side_effect=choose), \
+             patch.object(ui, 'yes', return_value=True), patch.object(h, 'gates'), \
+             patch.object(wizard, 'controller'), patch.object(wizard, 'files_bootstrap'), \
+             patch.object(ui, 'save_environment') as save:
+            wizard.applications()
+        self.assertEqual(set(wizard.state['selected']), {'media', 'storage', 'management', 'monitoring', 'automation', 'family', 'ai', 'remote-access'})
+        self.assertEqual(save.call_args.args[1]['COMPOSE_PROFILES'], 'bazarr,admin')
+
     def test_optional_profiles_are_saved_only_after_deployment_approval(self):
         for approved in (False, True):
             wizard = ui.Wizard(self.base); c = self.values()
@@ -482,10 +496,12 @@ class IdentityAPITests(unittest.TestCase):
         groups = api.authentik(client, 'lab.test')
         self.assertEqual(set(groups), set(__import__('identity_users').GROUPS))
         providers = [data for method, path, data in calls if path == '/providers/proxy/']
-        self.assertEqual(len(providers), 10)
+        self.assertEqual(len(providers), 11)
         self.assertTrue(all(p['mode'] == 'forward_single' and p['skip_path_regex'] == '' for p in providers))
         bindings = [data for method, path, data in calls if path == '/policies/bindings/']
         self.assertTrue(all(b['enabled'] and b['group'] and not b.get('policy') for b in bindings))
+        self.assertEqual([b['group'] for b in bindings if b['target'] == 'homelab-family'],
+                         ['family-users', 'homelab-admins'])
         monitor = next(p for p in providers if p['external_host'] == 'https://monitor.lab.test')
         self.assertFalse(monitor['intercept_header_auth'])
         self.assertEqual([b['group'] for b in bindings if b['target'] == 'homelab-monitor'],
@@ -496,7 +512,7 @@ class IdentityAPITests(unittest.TestCase):
         self.assertIn(('PATCH', '/core/users/1/', {'groups': ['builtin-admins', 'homelab-admins']}), calls)
         outpost = next(data for method, path, data in calls if path == '/outposts/instances/embedded/')
         self.assertEqual(outpost['config']['authentik_host'], 'https://auth.lab.test')
-        self.assertEqual(len(outpost['providers']), 10)
+        self.assertEqual(len(outpost['providers']), 11)
 
 
 if __name__ == '__main__': unittest.main()

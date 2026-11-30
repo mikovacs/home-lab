@@ -16,7 +16,7 @@ GROUPS = {
     'media-users': 'Reserved: no media administration; Jellyfin uses native users',
     'automation-users': 'n8n proxy access; separate native account required',
     'ai-users': 'Open WebUI access; AI must be enabled separately',
-    'family-users': 'Tribu OIDC login; household invitation and role remain in Tribu',
+    'family-users': 'Pinn proxy access; assign household profiles inside Pinn',
 }
 MARKER = 'homelab_pending_user'
 

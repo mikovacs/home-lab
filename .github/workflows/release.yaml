@@ -26,6 +26,7 @@ jobs:
           bash -n release-assets/install.sh
           bash release-assets/install.sh --help >/dev/null
           git archive --format=tar.gz --prefix=homelab/ HEAD >release-assets/homelab-source.tar.gz
+          cp output/pdf/homelab-elso-telepites-hu.pdf release-assets/
           cd release-assets
-          sha256sum install.sh homelab-source.tar.gz >SHA256SUMS
-          gh release create "$RELEASE_TAG" install.sh homelab-source.tar.gz SHA256SUMS --verify-tag --notes "Download install.sh and SHA256SUMS, verify the installer, and follow docs/installation.md in the source archive."
+          sha256sum install.sh homelab-source.tar.gz homelab-elso-telepites-hu.pdf >SHA256SUMS
+          gh release create "$RELEASE_TAG" install.sh homelab-source.tar.gz homelab-elso-telepites-hu.pdf SHA256SUMS --verify-tag --notes "Download install.sh, SHA256SUMS and the Hungarian first-install PDF. This release includes Pinn, flexible disk layouts and existing media library support."

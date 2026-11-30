@@ -1,6 +1,11 @@
 name: homelab-media
 services:
   mount-guard:
+    environment:
+      MOVIES_DIR: ${MOVIES_DIR:-media/movies}
+      TV_DIR: ${TV_DIR:-media/tv}
+      COMPLETE_DIR: ${COMPLETE_DIR:-downloads/torrents/complete}
+      INCOMPLETE_DIR: ${INCOMPLETE_DIR:-downloads/torrents/incomplete}
     restart: 'no'
     init: true
     stop_grace_period: 45s

@@ -63,18 +63,11 @@ def _check(temporary):
             if name=='postgres':assert not svc.get('ports')
             if stack=='media':assert svc['restart']=='no'
         if stack == 'family':
-            services = obj['services']
-            assert all(not service.get('ports') for service in services.values())
-            assert set(services['postgres']['networks']) == {'db'}
-            assert set(services['backend']['networks']) == {'db', 'app', 'proxy'}
-            assert set(services['family']['networks']) == {'app', 'proxy'}
-            assert services['backend']['environment']['MCP_ENABLED'] == 'false'
-            assert services['backend']['environment']['ALLOW_OPEN_REGISTRATION'] == 'false'
-            assert services['backend']['environment']['DAV_STORAGE_FOLDER'] == '/tmp/radicale-data'
-            assert services['backend']['user'] == '1000:1000'
-            assert services['backend']['read_only']
-            assert services['family']['labels']['traefik.http.routers.family.middlewares'] == 'family-private@file,headers@file'
-            assert services['family']['labels']['traefik.http.routers.family.entrypoints'] == 'websecure'
+            service = obj['services']['family']
+            assert not service.get('ports') and service['read_only']
+            assert service['entrypoint'] == ['/usr/local/bin/pocketbase']
+            assert set(v['target'] for v in service['volumes']) == {'/pb_data', '/pinn_konfig'}
+            assert service['labels']['traefik.http.routers.family.middlewares'] == 'family-private@file,beszel-sso@file,headers@file'
         if stack=='media':
             for name in ['radarr','sonarr','qbittorrent']:
                 s=obj['services'][name]
@@ -155,16 +148,27 @@ def _check(temporary):
             if node['type']=='n8n-nodes-base.webhook':assert node['parameters']['authentication']=='headerAuth'
     overlay=json.loads(subprocess.check_output(['docker','compose','--env-file',str(root/'.env.example'),
         '-f',str(root/'stacks/storage/compose.yaml'),'-f',str(root/'stacks/storage/media-readonly.yaml'),
-        'config','--format','json'],env=env,text=True))
+        '-f',str(root/'stacks/storage/inspect.yaml'),
+        'config','--format','json'],env={**env, 'FILES_INSPECT_ONLY': 'true'},text=True))
     assert overlay['services']['files']['depends_on']['mount-guard']['condition']=='service_completed_successfully'
     assert overlay['services']['files']['depends_on']['data-guard']['condition']=='service_completed_successfully'
     assert overlay['services']['mount-guard']['network_mode']=='none'
-    for target in ('/srv/media', '/srv/downloads'):
+    for target in ('/srv/media', '/srv/downloads', '/srv/personal', '/srv/shared', '/srv/stacks'):
         volume = next(v for v in overlay['services']['files']['volumes'] if v['target'] == target)
         # Compose versions may omit false-valued bind fields from normalized JSON.
         assert volume['read_only'] and volume.get('bind', {}).get('create_host_path', False) is False
     assert any(v['target']=='/expected-device' and v['source'].endswith('/'+c['MEDIA_UUID'])
                for v in overlay['services']['mount-guard']['volumes'])
+    custom = {**env, 'MOVIES_DIR': 'Film Archive', 'TV_DIR': 'Series', 'COMPLETE_DIR': 'Done', 'INCOMPLETE_DIR': 'Active'}
+    layout = json.loads(subprocess.check_output([
+        'docker', 'compose', '-f', str(root/'stacks/storage/compose.yaml'),
+        '-f', str(root/'stacks/storage/libraries-readonly.yaml'), 'config', '--format', 'json'],
+        env=custom, text=True))['services']
+    mounts = {v['target']: v for v in layout['files']['volumes']}
+    for target, key in [('movies','MOVIES_DIR'), ('tv','TV_DIR'), ('complete','COMPLETE_DIR'), ('incomplete','INCOMPLETE_DIR')]:
+        bind = mounts['/srv/' + target]
+        assert bind['read_only'] and bind['source'] == c['MEDIA_ROOT'] + '/' + custom[key]
+        assert layout['mount-guard']['environment'][key] == custom[key]
     secret_dir=Path(temporary)/'absent-secrets';secret_dir.mkdir()
     fixture_password='audit-only-$literal#password'
     (secret_dir/'webui-bootstrap.env').write_text('WEBUI_ADMIN_EMAIL=audit@example.test\nWEBUI_ADMIN_PASSWORD='+fixture_password+'\n')

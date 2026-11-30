@@ -47,9 +47,6 @@ class RestoreVerificationTests(unittest.TestCase):
     def test_sql_import_is_isolated_and_cleanup_targets_only_labelled_id(self):
         self.check_sql_import('authentik', 'identity')
 
-    def test_family_sql_import_uses_family_image_and_isolated_state(self):
-        self.check_sql_import('tribu', 'family')
-
     def check_sql_import(self, database, stack):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             root = Path(tmp); dump = root / ('srv/runtime/dumps/' + database + '.sql')

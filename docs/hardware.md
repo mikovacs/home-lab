@@ -1,6 +1,6 @@
 # Hardware and prerequisites
 
-Use a Debian 13 server with a primary OS/application drive, a separate ext4 data drive and the existing external ext4 media drive. The server needs a stable LAN IPv4 address and internet access for packages, container images and certificates.
+Use a Debian 13 server with one internal ext4 system filesystem, or select additional ext4 filesystems for media or for data and media separately. See [storage layouts](storage.md). The server needs a stable LAN IPv4 address and internet access for packages, container images and certificates.
 
 ## Inspect the host
 

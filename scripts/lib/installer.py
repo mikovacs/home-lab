@@ -20,10 +20,8 @@ from installer_api import (APIError, JsonAPI, AdGuardAPI, adguard, authentik, cl
                            ensure_dns, validate_tunnel_credentials,
                            verify_local_tunnel, wait_for_identity, zone_for_domain)
 
-REMOTE = {'auth': 'identity', 'home': 'management', 'files': 'storage', 'radarr': 'media',
-          'sonarr': 'media', 'prowlarr': 'media', 'torrent': 'media', 'n8n': 'automation',
-          'ai': 'ai', 'status': 'monitoring', 'hooks': 'automation', 'family': 'family'}
-APP_STACKS = ('media', 'storage', 'monitoring', 'management', 'automation', 'family', 'ai')
+REMOTE = {name: route.stack for name, route in h.TUNNEL_ROUTES.items()}
+APP_STACKS = ('media', 'storage', 'monitoring', 'management', 'automation', 'family', 'ai', 'remote-access')
 
 
 STAGES = [
@@ -106,6 +104,65 @@ def selected_apps(value):
     return names
 
 
+def choose_disks(c):
+    roles = h.system_roles(c)
+    if roles:
+        uuid = h.run(['findmnt', '--noheadings', '--output', 'UUID', '--mountpoint', '/'], capture=True).strip()
+        h.require(re.fullmatch(r'[A-Za-z0-9-]+', uuid), 'Cannot identify the Debian root filesystem UUID')
+        for role in roles:
+            c[role + '_UUID'] = uuid
+        if 'MEDIA' in roles:
+            return
+    devices = []
+    if h.shutil.which('lsblk'):
+        raw = h.run(['lsblk', '--json', '--list', '--output',
+                     'PATH,SIZE,FSTYPE,UUID,MOUNTPOINTS'], capture=True)
+        devices = [row for row in json.loads(raw)['blockdevices']
+                   if row['fstype'] == 'ext4' and row['uuid']
+                   and not any(m == '/' or (m and not m.startswith(('/mnt/', '/srv/', '/media/')))
+                               for m in row['mountpoints'] or [])]
+    for index, device in enumerate(devices, 1):
+        print(f"{index}. {device['path']}  {device['size']}  UUID={device['uuid']}")
+    for key, role in [('DATA_UUID', 'application data disk (files, AI models and default backups)'),
+                      ('MEDIA_UUID', 'media libraries and downloads disk')]:
+        if key.split('_')[0] in roles:
+            continue
+        options = {str(n): row['uuid'] for n, row in enumerate(devices, 1)}
+        value = prompt(key + ' - ' + role + ': device number or filesystem UUID',
+                       '' if c[key] == 'SET_ME' else c[key],
+                       lambda x: x in options or bool(re.fullmatch(r'[A-Za-z0-9-]+', x)) and x != 'SET_ME')
+        c[key] = options.get(value, value)
+    h.require(c['DATA_UUID'] != c['MEDIA_UUID'], 'Use different media and secondary-data UUIDs')
+
+
+def configure_media_layout(c):
+    root = h.storage_root(c, 'MEDIA', media=True)
+    mode = prompt('Media layout: reuse existing libraries or set up new directories (existing/new)',
+                  'new' if 'MEDIA' in h.system_roles(c) and not any(root.iterdir()) else 'existing',
+                  lambda x: x in ('existing', 'new'))
+    print('Choose folders relative to', root, '(examples: Movies, Library/TV Shows).')
+    for key, default in h.DEFAULT_LAYOUT.items():
+        c[key] = prompt(key, c.get(key, default))
+    dirs = h.required_dirs(c)
+    missing = []
+    for rel in dirs:
+        current = root
+        for part in Path(rel).parts:
+            current = current / part
+            if current in missing:
+                continue
+            h.require(current.resolve() == current, 'Redirected path: ' + str(current))
+            if current.exists():
+                h.require(current.is_dir() and current.stat().st_dev == root.stat().st_dev,
+                          'Invalid or cross-filesystem folder: ' + str(current))
+            else:
+                missing.append(current)
+    if mode == 'existing':
+        h.require(all((root / rel).is_dir() for rel in dirs[:2]),
+                  'Existing movie and TV directories must both exist. Review their names.')
+    return missing
+
+
 def save_environment(path, values):
     h.require(path.is_absolute() and path.resolve() == path, 'Host environment path cannot be symlinked')
     for key, value in values.items():
@@ -119,7 +176,8 @@ def save_environment(path, values):
         marker = Path(root) / 'install-state.json'
         if not marker.exists(): continue
         identity = json.loads(marker.read_text()).get('identity', {})
-        h.require(identity and all(values.get(k) == v for k, v in identity.items()),
+        h.require(identity and h.system_roles(values) == h.system_roles(identity) and
+                  all(values.get(k) == v for k, v in identity.items()),
                   'Prepared storage/service identity cannot be changed in the wizard; review migration separately.')
         h.require(not previous or all(values.get(k) == previous.get(k)
                   for k in ('DOMAIN', 'LAN_IP', 'LAN_CIDR', 'LAN_INTERFACE')),
@@ -212,15 +270,31 @@ class Wizard:
                                  lambda x: bool(re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', x)))
         c['ACME_SERVER'] = 'https://acme-v02.api.letsencrypt.org/directory'
         print('Production DNS-01 certificates will be requested after credentials are verified. No inbound router forwarding is needed.')
+        timezone_root = Path('/usr/share/zoneinfo')
+        local_zone = Path('/etc/localtime').resolve()
+        timezone = c['TZ'] if self.environment.exists() else (
+            str(local_zone.relative_to(timezone_root)) if local_zone.is_relative_to(timezone_root) else 'UTC')
+        c['TZ'] = prompt('Application time zone (for example UTC or Europe/Budapest)', timezone,
+                         lambda value: bool(re.fullmatch(r'[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)*', value))
+                         and (timezone_root / value).is_file())
         previous_data = c['DATA_ROOT']
+        print('single: Debian, data and media on one disk; external-media: Debian and data together, '
+              'media on another filesystem; separate: distinct data and media filesystems.')
+        old_roles = h.system_roles(c)
+        c['STORAGE_LAYOUT'] = prompt('Storage layout: single, external-media or separate',
+                                     c.get('STORAGE_LAYOUT', 'separate') if self.environment.exists() else 'single',
+                                     lambda x: x in ('single', 'external-media', 'separate'))
+        for role in ('DATA', 'MEDIA'):
+            if role in h.system_roles(c) and role not in old_roles:
+                c[role + '_ROOT'] = '/srv/homelab/' + role.lower()
+            elif role in old_roles and role not in h.system_roles(c):
+                c[role + '_ROOT'] = '/mnt/homelab-' + role.lower()
+
         for key in ('APPDATA_ROOT', 'SECRETS_ROOT', 'RUNTIME_ROOT', 'DATA_ROOT', 'MEDIA_ROOT'):
             c[key] = prompt(key, c[key])
         if c['RESTIC_REPOSITORY'] == previous_data + '/backups/restic':
             c['RESTIC_REPOSITORY'] = c['DATA_ROOT'] + '/backups/restic'
-        for key in ('DATA_UUID', 'MEDIA_UUID'):
-            c[key] = prompt(key + ' (from lsblk, never a /dev/sdX name)', '' if c[key] == 'SET_ME' else c[key],
-                            lambda x: bool(re.fullmatch(r'[A-Za-z0-9-]+', x)) and x != 'SET_ME')
-        h.require(c['DATA_UUID'] != c['MEDIA_UUID'], 'Use different media and secondary-data UUIDs')
+        choose_disks(c)
         c['ADMIN_SSH_USER'] = prompt('Existing non-root SSH administrator', os.environ.get('SUDO_USER', ''),
                                      lambda x: bool(re.fullmatch(r'[a-z_][a-z0-9_-]*', x)) and x != 'root')
         import pwd
@@ -231,7 +305,8 @@ class Wizard:
         h.require(administrator.pw_uid > 0, 'SSH administrator must be non-root')
         c['ADMIN_SSH_HOST'] = c['LAN_IP']
         # First-run remote exposure remains off; revisiting settings does not silently reopen it.
-        if not self.environment.exists(): c.update(IDENTITY_READY='no', REMOTE_READY='no', REMOTE_APPS='')
+        if not self.environment.exists():
+            c.update(IDENTITY_READY='no', REMOTE_READY='no', REMOTE_APPS='', FILES_INSPECT_ONLY='true')
         save_environment(self.environment, c)
         self.mark('settings')
         print('Saved host.env with mode 0600. No tracked source files changed.')
@@ -250,18 +325,52 @@ class Wizard:
         h.mount_storage(c, dry=True)
         print('Data UUID:', c['DATA_UUID'], '->', c['DATA_ROOT'])
         print('Retained media UUID:', c['MEDIA_UUID'], '->', c['MEDIA_ROOT'])
-        entered = prompt('To mount and persist these TWO existing filesystems, type the retained MEDIA_UUID (back cancels)')
+        entered = prompt('To apply these storage assignments, type the displayed MEDIA UUID (back cancels)')
         h.require(entered == c['MEDIA_UUID'], 'Confirmation did not match; no storage changes made')
         h.mount_storage(c, confirmed=True)
         h.configure_storage(c, confirmed=True)
-        path = Path(c['MEDIA_ROOT']) / 'media/movies'
-        info = path.stat()
-        print(f'Retained movie directory ownership: UID={info.st_uid}, GID={info.st_gid}, mode={oct(info.st_mode & 0o777)}')
-        print('Select numeric IDs compatible with the retained permissions; no recursive changes are performed.')
-        c['PUID'] = prompt('Container media UID', c['PUID'] if info.st_uid == 0 else str(info.st_uid), lambda x: x.isdigit() and int(x) > 0)
-        c['PGID'] = prompt('Container media GID', c['PGID'] if info.st_gid == 0 else str(info.st_gid), lambda x: x.isdigit() and int(x) > 0)
-        save_environment(self.environment, c)
+        before = h.media_layout(c)
+        missing = configure_media_layout(c)
+        prepared = (Path(c['RUNTIME_ROOT']) / 'install-state.json').exists()
+        h.require(not prepared or before == h.media_layout(c),
+                  'Prepared media paths require a separate migration')
+        movie = Path(c['MEDIA_ROOT']) / c['MOVIES_DIR']
+        info = movie.stat() if movie.is_dir() else Path(c['MEDIA_ROOT']).stat()
+        print('Observed movie directory or filesystem root UID/GID:', info.st_uid, info.st_gid)
+        for key, observed in [('PUID', info.st_uid), ('PGID', info.st_gid)]:
+            c[key] = prompt('Media service ' + key, c[key] if prepared or not observed else str(observed),
+                            lambda x: x.isdigit() and int(x) > 0)
+        if missing:
+            print('Missing directories:', *(str(path) for path in missing), sep='\n  ')
+            h.require(not prepared and yes('Create only the listed missing directories on the verified media disk?'),
+                      'Directory creation skipped. Check the names and retry.')
+            root = h.storage_root(c, 'MEDIA', media=True)
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            root_fd = os.open(root, flags)
+            try:
+                expected = (Path('/dev/disk/by-uuid') / c['MEDIA_UUID']).stat().st_rdev
+                h.require(os.fstat(root_fd).st_dev == expected, 'Media mount changed')
+                for path in missing:
+                    parent = os.dup(root_fd)
+                    try:
+                        for part in path.parent.relative_to(root).parts:
+                            child = os.open(part, flags, dir_fd=parent)
+                            os.close(parent)
+                            parent = child
+                            h.require(os.fstat(parent).st_dev == expected, 'Cross-filesystem media parent')
+                        os.mkdir(path.name, mode=0o750, dir_fd=parent)
+                        folder = os.open(path.name, flags, dir_fd=parent)
+                        try:
+                            h.require(os.fstat(folder).st_dev == expected, 'Media folder changed')
+                            os.fchown(folder, int(c['PUID']), int(c['PGID']))
+                        finally:
+                            os.close(folder)
+                    finally:
+                        os.close(parent)
+            finally:
+                os.close(root_fd)
         h.check_media(c)
+        save_environment(self.environment, c)
         self.mark('storage')
 
     def setup(self):
@@ -321,7 +430,7 @@ class Wizard:
         c = self.c()
         dns = json.loads((Path(c['SECRETS_ROOT']) / 'adguard-admin.json').read_text())
         if yes('Configure AdGuard native admin, chosen upstreams and exact split-DNS service names by local API?'):
-            names = list(REMOTE) + ['jellyfin', 'bazarr', 'traefik', 'adguard', 'monitor', 'docker', 'terminal']
+            names = list(REMOTE) + ['family', 'jellyfin', 'traefik', 'adguard', 'monitor', 'docker', 'terminal']
             adguard(AdGuardAPI(dns['username'], dns['password']), dns['username'], dns['password'],
                     c['DOMAIN'], c['LAN_IP'], names, dns['upstreams'])
             self.mark('dns-provisioned')
@@ -348,14 +457,18 @@ class Wizard:
 
     def applications(self):
         self.require_step('identity')
-        choices = prompt('Stacks to start (comma-separated; AI opt-in)',
-                         ','.join(self.state.get('selected') or ['media', 'storage', 'monitoring', 'management', 'automation']))
-        names = [x.strip() for x in choices.split(',') if x.strip()]
+        selected = self.state.get('selected', [])
+        print('The complete household includes Pinn, Ollama/Open WebUI, Bazarr, Dockge and ttyd.')
+        print('For ttyd, prepare the dedicated SSH key and pinned known_hosts as described in docs/remote-access.md.')
+        choices = prompt('Stacks to start (household for all, or comma-separated for maintenance: ' +
+                         ','.join(APP_STACKS) + ')', ','.join(selected) or 'household')
+        household = choices.strip() == 'household'
+        names = list(APP_STACKS) if household else [x.strip() for x in choices.split(',') if x.strip()]
         h.require(len(names) == len(set(names)) and set(names) <= set(APP_STACKS), 'Choose only listed application stacks')
         c = self.c()
         for name in names: h.gates(c, name)
-        profiles = prompt('Persistent optional Compose profiles (bazarr,admin; none disables both)',
-                          c.get('COMPOSE_PROFILES') or 'none')
+        profiles = 'bazarr,admin' if household else prompt(
+            'Persistent Compose profiles (bazarr,admin; none disables both)', c.get('COMPOSE_PROFILES') or 'none')
         profiles = '' if profiles == 'none' else profiles
         h.configured_profiles({**c, 'COMPOSE_PROFILES': profiles})
         available = set(names) | set(self.state.get('selected', []))
@@ -363,7 +476,7 @@ class Wizard:
                   'Select the media stack for Bazarr')
         h.require('admin' not in profiles.split(',') or 'management' in available,
                   'Select the management stack for Dockge')
-        print('Selected:', ', '.join(names) or '(none)')
+        print('Selected:', ', '.join(names) or '(none)', '| Profiles:', profiles or '(none)')
         if not yes('Start these stacks now?'): return
         c['COMPOSE_PROFILES'] = profiles
         save_environment(self.environment, c)
@@ -560,7 +673,7 @@ class Wizard:
         api = JsonAPI('http://127.0.0.1:9000/api/v3', secret('Authentik administrator API token (session only)'))
         for name, description in identity_users.GROUPS.items(): print(name + ': ' + description)
         print('Repeat this tool for each user. Selected managed groups replace the previous selection; other groups are retained.')
-        print('Radarr native OIDC still permits one selected email (o > radarr). Tribu household roles and Files scopes are separate.')
+        print('Radarr native OIDC still permits one selected email (o > radarr). Pinn household roles and Files scopes are separate.')
         username = prompt('Exact username to create or update')
         email = prompt('Exact user email')
         groups = [x.strip() for x in prompt('Managed groups, comma separated (none to remove all managed access)').split(',') if x.strip()]
@@ -579,7 +692,7 @@ class Wizard:
         import native_oidc
         self.require_step('identity')
         c = self.c()
-        app = app or prompt('Native OIDC application: files, radarr, ai, family', validate=lambda x: x in native_oidc.APPS)
+        app = app or prompt('Native OIDC application: files, radarr, ai', validate=lambda x: x in native_oidc.APPS)
         api = JsonAPI('http://127.0.0.1:9000/api/v3', secret('Authentik administrator API token (session only)'))
         for row in api.listing('/crypto/certificatekeypairs/'):
             print('Signing key:', row['pk'], row.get('name', ''))
@@ -597,27 +710,15 @@ class Wizard:
                       'clientSecret': secret('Existing native provider client secret (retained; never rotated)')}
         else:
             client = native_oidc.credentials(source)
-        if app == 'family':
-            import tribu_setup
-            h.require('family' in self.state.get('selected', []), 'Select/adopt Family Hub first')
-            native = tribu_setup.API(c, secret('Tribu instance-admin token (admin:read and admin:write; session only)'))
-            activation = tribu_setup.plan(native, c['DOMAIN'], client)
-            print('Tribu fields to change:', ', '.join(activation.changes) or '(none)')
-            print('Invitation-bound signup; existing verified-email accounts may link; password recovery remains enabled.')
-        question = ('Create/reuse this provider and apply the reviewed native Tribu SSO settings?' if app == 'family'
-                    else 'Create/reuse this confidential provider and restricted bindings, keeping ForwardAuth unchanged?')
+        question = 'Create/reuse this confidential provider and restricted bindings, keeping ForwardAuth unchanged?'
         if not yes(question): return
-        target = {'files': 'files', 'radarr': 'radarr', 'ai': 'open-webui', 'family': 'tribu'}[app]
+        target = {'files': 'files', 'radarr': 'radarr', 'ai': 'open-webui'}[app]
         onboarding.record(self.state, target, 'configured', False); self.save()
         issuer = native_oidc.apply(api, c['DOMAIN'], app, signing_key, email, reviewed, path, client, username)
         print('Protected native credentials saved. Issuer:', issuer)
         if app == 'files':
             self.controller('render')
             print('Redeploy storage to load native OIDC, then test recovery login and actual folder permissions.')
-        elif app == 'family':
-            tribu_setup.apply(native, c['DOMAIN'], client, activation)
-            self.mark('family-native-settings')
-            print('Tribu settings and container-side TLS discovery verified. Test fresh SSO and recovery login before publication.')
         elif app == 'radarr':
             print('Native Radarr settings can now be reviewed; r must already have pinned/recreated the actual proxy.')
             if yes('Review native Radarr OIDC activation now?'):
@@ -656,7 +757,7 @@ class Wizard:
         import files_setup
         c = self.c()
         h.require('storage' in self.state.get('selected', []), 'Select/adopt storage first')
-        h.mounted(c['DATA_ROOT'], c['DATA_UUID'])
+        h.storage_root(c, 'DATA')
         action = action or prompt('FileBrowser: scopes, cleanup or media', 'scopes', lambda x: x in ('scopes', 'cleanup', 'media'))
         if action == 'media':
             h.check_media(c)
@@ -687,7 +788,7 @@ class Wizard:
         source = prompt('Only source to grant: Personal or Shared', validate=lambda x: x in files_setup.SOURCES)
         scope = prompt('Existing source-relative folder, starting with /')
         files_setup.scope_path(c, source, scope)
-        writable = yes('Allow creation and modification within that folder? Deletion stays disabled.')
+        writable = c.get('FILES_INSPECT_ONLY') != 'true' and yes('Allow creation and modification within that folder? Deletion stays disabled.')
         api = files_setup.FilesAPI(c)
         try:
             owner = prompt('Native recovery administrator username')
@@ -827,7 +928,7 @@ class Wizard:
         count = restore_verify.sqlite_check(root)
         if count:
             self.mark('restore-sqlite-checked')
-        for database in ('authentik', 'n8n', 'tribu'):
+        for database in ('authentik', 'n8n'):
             if yes('Import the staged ' + database + ' dump into a disposable, network-isolated database (1 GiB RAM budget)?'):
                 restore_verify.postgres_check(c, root, database)
                 self.mark('restore-' + database + '-import-checked')
@@ -857,7 +958,7 @@ class Wizard:
         api = media_setup.LocalAPI(c, app)
         for profile in api.request('GET', '/qualityprofile'): print(profile['id'], profile['name'])
         profile = int(prompt('Existing quality-profile ID', validate=lambda x: x.isdigit() and int(x) > 0))
-        path = prompt('Exact existing container title directory below ' + media_setup.ROOTS[app])
+        path = prompt('Exact existing container title directory below ' + media_setup.library_roots(c)[app])
         metadata = 'TMDB movie' if app == 'radarr' else 'TVDB series'
         external_id = int(prompt(metadata + ' ID independently matched to this folder', validate=lambda x: x.isdigit() and int(x) > 0))
         reviewed = library_import.plan(c, api, app, path, external_id, profile)
@@ -1058,6 +1159,7 @@ class Wizard:
                 continue
             else: progress.setdefault('done', {})[step[0]] = 'operator reviewed'
             if index == len(steps) - 1:
+                progress['finished'] = True
                 self.save()
                 print('Onboarding walkthrough finished. Application acceptance, remote publication and reboot remain separately gated.')
                 return
@@ -1123,14 +1225,11 @@ class Wizard:
         names = selected_apps(prompt('Exact app names to publish (none disables all)', c['REMOTE_APPS'] or ','.join(self.state.get('desired_remote_apps', []))))
         deployed = set(self.state.get('selected', [])) | {'identity', 'infrastructure'}
         h.require(all(REMOTE[name] in deployed for name in names), 'Start and configure each selected app stack first')
+        h.require('bazarr' not in names or 'bazarr' in h.configured_profiles(c), 'Enable Bazarr before publication')
         native_names = {'home': 'homepage', 'torrent': 'qbittorrent', 'ai': 'open-webui',
-                        'status': 'uptime-kuma', 'hooks': 'n8n', 'family': 'tribu'}
+                        'status': 'uptime-kuma', 'hooks': 'n8n'}
         h.require(all(name == 'auth' or onboarding.ok(self.state, native_names.get(name, name), 'confirmed')
                       for name in names), 'Confirm local acceptance for each published application using menu a first')
-        if 'family' in names:
-            h.require('auth' in names, 'Family SSO requires publishing auth together with family')
-            h.require({'family-native-provider', 'family-native-settings'} <= set(self.state['completed']),
-                      'Complete Family Hub native OIDC setup before publication')
         if 'hooks' in names:
             h.require(yes('Does every published production webhook enforce a secret header/signature, without interactive Cloudflare Access challenges?'),
                       'Authenticated workflow setup is required before publishing hooks')
@@ -1220,6 +1319,42 @@ class Wizard:
         finally:
             os.environ.pop('GITHUB_TOKEN', None)
 
+    def first_install(self):
+        print('New household installation: choose the storage layout, then create or reuse media directories.')
+        print('Before continuing: Debian 13, working sudo/key-based SSH, ext4 storage. One Debian disk is sufficient. '
+              'Disconnect any drives containing retained media during Debian installation.')
+        hints = {
+            'storage': 'Choose new for an empty library, or existing to reuse movie and TV directories. '
+                       'Review the disk UUID and any missing download directories before approving.',
+            'credentials': 'Have the Cloudflare zone-scoped DNS token and your password manager ready.',
+            'identity': 'Keep a local SSH session open while testing MFA and router DNS. '
+                        'Use back and u for account provisioning, then n to resume.',
+            'applications': 'Prepare the dedicated ttyd key and known_hosts (PDF page 8). '
+                            'Choose household to start the complete installation.',
+            'operations': 'Before applying the firewall, enroll the Tailscale devices and use t from the menu. '
+                          'Follow PDF pages 12-14 for private access, direct Jellyfin and the first backup.',
+        }
+        for number, (key, label, method) in enumerate(STAGES, 1):
+            if key == 'update':
+                break
+            if key == 'tunnel-credentials' and not self.state.get('flow', {}).get('finished'):
+                print('Local applications are running. Complete their first logins and test one film from the HDD.')
+                if not yes('Continue with the guided application onboarding now?', True):
+                    return
+                self.workflow()
+            if key in self.state['completed']:
+                continue
+            print(f'Step {number}: {label}')
+            if key in hints:
+                print(hints[key])
+            if not yes('Open this step now? Choose no to pause and n to resume.', True):
+                return
+            getattr(self, method)()
+            if key not in self.state['completed']:
+                print('Step pending. Select n to resume after reviewing the prerequisites.')
+                return
+        print('Installation stages recorded. Check external access, playback and restart using the PDF checklist.')
+
     def menu(self):
         actions = [(key, label, getattr(self, method)) for key, label, method in STAGES]
         print('HomeLab console installer. Host-only files:', self.directory)
@@ -1228,11 +1363,12 @@ class Wizard:
         while True:
             installer_ui.menu(actions, self.state.get('completed', []))
             try:
-                choice = prompt('Choose a step', '0')
+                choice = prompt('Choose a step', '0' if self.state['completed'] else 'n')
                 if choice == '?':
                     installer_ui.tools()
                     choice = prompt('Tool key, or back')
                 if choice == '0': return
+                if choice == 'n': self.first_install(); continue
                 if choice == 'w': self.workflow(); continue
                 if choice == 'g': self.guide(); continue
                 if choice == 'a': self.onboarding(); continue

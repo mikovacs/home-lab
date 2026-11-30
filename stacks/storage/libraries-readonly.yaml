@@ -1,0 +1,40 @@
+services:
+  files:
+    depends_on:
+      mount-guard:
+        condition: service_completed_successfully
+    volumes:
+    - type: bind
+      source: ${MEDIA_ROOT}/${MOVIES_DIR:-media/movies}
+      target: /srv/movies
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${MEDIA_ROOT}/${TV_DIR:-media/tv}
+      target: /srv/tv
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${MEDIA_ROOT}/${COMPLETE_DIR:-downloads/torrents/complete}
+      target: /srv/complete
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${MEDIA_ROOT}/${INCOMPLETE_DIR:-downloads/torrents/incomplete}
+      target: /srv/incomplete
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: /dev/disk/by-uuid/${MEDIA_UUID}
+      target: /run/expected-media-device
+      read_only: true
+      bind:
+        create_host_path: false
+  mount-guard:
+    extends:
+      file: ../media/compose.yaml
+      service: mount-guard

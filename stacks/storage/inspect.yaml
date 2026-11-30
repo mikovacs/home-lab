@@ -1,0 +1,9 @@
+services:
+  files:
+    volumes:
+    - type: bind
+      source: ${REPO_ROOT}/stacks
+      target: /srv/stacks
+      read_only: true
+      bind:
+        create_host_path: false

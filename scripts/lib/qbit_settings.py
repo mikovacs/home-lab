@@ -19,7 +19,8 @@ def plan(api, ratio, minutes):
               'Use -1 for unlimited or a reviewed ratio between 1 and 100')
     h.require(isinstance(minutes, int) and (minutes == -1 or 60 <= minutes <= 525600),
               'Use -1 for unlimited or a reviewed seeding duration of 60–525600 minutes')
-    desired = {'save_path': '/data/downloads/torrents/complete', 'temp_path': '/data/downloads/torrents/incomplete',
+    layout = h.media_layout(getattr(api, 'c', {}))
+    desired = {'save_path': '/data/' + layout['COMPLETE_DIR'], 'temp_path': '/data/' + layout['INCOMPLETE_DIR'],
                'temp_path_enabled': True, 'auto_tmm_enabled': False, 'listen_port': 6881,
                'random_port': False, 'upnp': False, 'max_ratio_act': 0,
                'max_ratio_enabled': ratio != -1, 'max_ratio': ratio,

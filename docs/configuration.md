@@ -18,8 +18,9 @@ The low-level `make init` command creates missing configuration for manual setup
 | HOMELAB_ENV_FILE (process environment) | Select the actual host env file; fallback is checkout/.env for manual operation |
 | HOMELAB_CONFIG_DIR | Host-only settings/release/progress directory, outside all source/data/state roots |
 | REPO_ROOT, APPDATA_ROOT, SECRETS_ROOT, RUNTIME_ROOT | Separate absolute canonical paths on primary drive; no overlap or symlink roots |
-| DATA_ROOT, DATA_UUID | Freshly prepared secondary ext4 filesystem mount and discovered UUID |
-| MEDIA_ROOT, MEDIA_UUID | Existing external ext4 mount and UUID; /mnt/plex-media by default |
+| STORAGE_LAYOUT | single, external-media, or separate; see [storage layouts](storage.md) |
+| DATA_ROOT, DATA_UUID | Dedicated system directory or separate ext4 mount and its verified filesystem UUID |
+| MEDIA_ROOT, MEDIA_UUID | Dedicated system directory or separate ext4 library mount and its verified filesystem UUID |
 | FILES_MEDIA_READONLY | Default no; installer f > media enables read-only Media/Downloads sources, both UUID guards and both storage mount dependencies |
 | PUID, PGID | Numeric service IDs chosen to match retained media access; never automatically repermission media |
 | MEDIA_USER, MEDIA_GROUP | Names used only when creating missing numeric service identities; collisions fail safely |
@@ -51,4 +52,4 @@ Application addresses use DOMAIN; common addresses are listed in the [README](..
 
 Secrets are individual files in `SECRETS_ROOT`. Generated keys are never overwritten. External files: cloudflare-dns-token, admin-htpasswd, optional tunnel-credentials, {files,radarr,ai}-oidc.json (and protected .pending recovery files), managed webui-bootstrap.env, beszel-agent-key/token, terminal-ssh/{id_ed25519,known_hosts}, restic-env.json, monitor-webhook.json and smart-devices.json. See the respective guides. Never put credentials in .env or tracked YAML.
 
-Select optional stack `family` for [Family Hub](family.md) at `family.DOMAIN`. It reuses `TZ`, `APPDATA_ROOT`, `SECRETS_ROOT`, `LAN_CIDR` and `ADMIN_CIDRS`; publish it only after native SSO acceptance with both `auth,family` in `REMOTE_APPS`.
+The household installation includes [Pinn](family.md) at `family.DOMAIN`. It uses the configured appdata filesystem and the LAN and private-access source ranges.

@@ -13,10 +13,10 @@ The installer downloads assets through GitHub's API, verifies the archive checks
 Choose the console's update option or rerun the packaged launcher:
 
 ```sh
-sudo bash install.sh --repo mikovacs/home-lab --private --update
+sudo bash install.sh --repo mikovacs/home-lab --update
 ```
 
-For a public fork, change the repository name and omit `--private`. Normal resume verifies installed files offline; update checks need GitHub access. Modified/extra files, unexpected symlinks, unmanaged targets and lower versions block updates. Checking the same version verifies that its archive has not changed. The selected host `.env` symlinks are the only permitted generated source entries.
+Normal resume verifies installed files offline; update checks need GitHub access. Modified/extra files, unexpected symlinks, unmanaged targets and lower versions block updates. Checking the same version verifies that its archive has not changed. The selected host `.env` symlinks are the only permitted generated source entries.
 
 The new archive is downloaded and verified in staging first. After confirmation, prepared application state is backed up with the old controller. Backup failure leaves source unchanged. The old source directory is preserved as a sibling `.NAME-previous-<id>`; the staged release replaces the configured source path and its record is saved. Host settings and secrets stay in place.
 

@@ -45,6 +45,7 @@ def menu(actions, completed):
     line('  HOMELAB  /  Installation workspace' + reset)
     line(f'  {count}/{len(actions)} stages recorded | Resume safely at any time')
     print(cyan + '-' * width + reset)
+    line('  n  First installation / resume (configurable storage)')
     for number, (key, label, _) in enumerate(actions, 1):
         status = green + 'DONE' + reset if key in completed else 'NEXT'
         wrapped = textwrap.wrap(label, width=width - 11) or ['']

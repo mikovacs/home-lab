@@ -5,7 +5,7 @@ import homelab as h
 
 # name: stack, native acceptance instructions (never inferred from HTTP redirects).
 APPS = {
-    'tribu': ('family', 'Create the first owner only on an empty instance; test fresh owner/member login, denied registration, logout, calendar, shopping and chores, backup recovery and restart persistence. Test Authentik SSO with allowed and denied users, verified-email linking/invitations, native recovery and external tunnel access. Native acceptance is manual.'),
+    'pinn': ('family', 'Change the initial main admin password on the LAN. Test allowed and denied Authentik users, native profiles, shopping lists, restart and isolated restore.'),
     'radarr': ('media', 'Test fresh OIDC login/logout and a denied user; test qBittorrent, root paths and unmonitored library import without search.'),
     'sonarr': ('media', 'Test native login, qBittorrent tv category and unmonitored existing-library import without search.'),
     'prowlarr': ('media', 'Test the personal indexer and both Radarr/Sonarr application connections, then synchronize.'),

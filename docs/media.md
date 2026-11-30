@@ -1,6 +1,6 @@
 # Existing media onboarding
 
-Never rename or move the legacy /movies and /series directories automatically. Main libraries remain media/movies and media/tv. Run `make media-validate` before every start. No script formats disks, reorganizes media, changes reserved blocks or recursively changes ownership. Inspect existing IDs and ACLs first; choose compatible PUID/PGID. If permissions genuinely block access, propose a narrowly scoped, separately approved migration rather than running chown -R.
+Never rename or move the legacy /movies and /series directories automatically. The examples below use the default layout. For an adopted disk, use the movie, TV and download directories selected in installer step 3 under the same /data mount. Run `make media-validate` before every start. No script formats disks, reorganizes media, changes reserved blocks or recursively changes ownership. Inspect existing IDs and ACLs first; choose compatible PUID/PGID. If permissions genuinely block access, propose a narrowly scoped, separately approved migration rather than running chown -R.
 
 ```mermaid
 flowchart LR

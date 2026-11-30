@@ -10,13 +10,13 @@ Optional API widget examples are in `config/homepage/widgets.example.yaml`. Supp
 
 ## FileBrowser Quantum
 
-Open `https://files.DOMAIN` after the storage stack is started. You can browse, upload, download, copy, move, rename and delete files in its configured folders. The slim image omits bundled document/video preview helpers.
+Open `https://files.DOMAIN` after the storage stack is started. Fresh wizard installations set `FILES_INSPECT_ONLY=true` in the host environment. The administrator can browse the installed Compose stack directory and the personal and shared directories through read-only binds. On existing installations the previous writable folder behavior continues. To adopt inspection mode, set the flag, render and redeploy storage. The slim image omits bundled document/video preview helpers.
 
 For the first login:
 
 1. During fresh storage deployment, enter the native recovery owner and hidden password in the installer. Existing native databases are retained without password reset.
 2. Sign in through the browser with those credentials, save them in your password manager, then use **f > cleanup** to verify the owner and remove temporary bootstrap configuration.
-3. Use **o > files** for native OIDC and **f > scopes** for an existing normal user. Grant personal/shared access explicitly; new users receive no source by default.
+3. Use **o > files** for native OIDC and **f > scopes** for an existing normal user. Grant read-only personal/shared access explicitly in inspection mode; new users receive no source by default.
 4. Check allowed and denied folders, download and optional creation/modification with a harmless test file before remote access. The installer’s scoped policy disables deletion.
 
 Follow the detailed [FileBrowser onboarding and cleanup procedure](storage.md#native-filebrowser-onboarding). If the instance predates this bootstrap workflow, keep its current credentials and use native recovery procedures; do not delete its database or regenerate an owner.

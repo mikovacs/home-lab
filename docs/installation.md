@@ -4,26 +4,20 @@ Use `install.sh` to launch the numbered Python console installer. It prepares De
 
 ## Start
 
-Follow [OS preparation](os-installation.md): disconnect the external media disk while installing Debian 13 and preparing both internal disks. Establish sudo and key-based SSH before reconnecting media.
+Follow [OS preparation](os-installation.md): disconnect any drives holding existing data while installing Debian 13 on the system disk. Establish sudo and key-based SSH before reconnecting media.
 
-For the private `mikovacs/home-lab` repository, sign in to [GitHub Releases](https://github.com/mikovacs/home-lab/releases), select one release and download its `install.sh` and `SHA256SUMS` assets. Transfer both files to the same directory on the Debian server. Verify them there, review the script, then start:
-
-```sh
-sha256sum --ignore-missing -c SHA256SUMS
-sudo bash install.sh --repo mikovacs/home-lab --private
-```
-
-The installer asks for a GitHub token with read access to this repository's release assets. Input is hidden and the token is not saved. Do not put it in the command line or a configuration file.
-
-For a public fork, replace `OWNER/REPOSITORY` below. On minimal Debian, install the download tools, fetch both release assets, verify the checksum and review the script before running it:
+Choose a stable tag on the public [GitHub Releases page](https://github.com/mikovacs/home-lab/releases). On Debian, replace `vX.Y.Z` with that tag and run the following in a new download directory. Continue only after the checksum reports `install.sh: OK`.
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y --no-install-recommends ca-certificates curl
-curl --fail --location --proto =https https://github.com/OWNER/REPOSITORY/releases/latest/download/install.sh -o install.sh
-curl --fail --location --proto =https https://github.com/OWNER/REPOSITORY/releases/latest/download/SHA256SUMS -o SHA256SUMS
+sudo apt-get install -y --no-install-recommends ca-certificates curl less
+TAG=vX.Y.Z
+BASE="https://github.com/mikovacs/home-lab/releases/download/$TAG"
+curl -fL "$BASE/install.sh" -o install.sh
+curl -fL "$BASE/SHA256SUMS" -o SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
-sudo bash install.sh --repo OWNER/REPOSITORY
+less install.sh
+sudo bash install.sh --repo mikovacs/home-lab
 ```
 
 The packaged installer contains its release manager; it needs no existing checkout or Python installation. Bash checks Debian 13, root and an interactive terminal, then asks before installing missing Python 3 and CA certificates. Docker installation is a later wizard step.
@@ -36,16 +30,18 @@ Use **w** after application startup for ordered onboarding with fixed actions, s
 
 ## Guided steps
 
+Press **n** to start a fresh household installation or resume the first unfinished stage. In step 1 choose **single**, **external-media** or **separate**. In step 3 choose **new** for empty libraries or **existing** to adopt media folders. Application accounts and databases start fresh. Guided application onboarding follows step 8 before publication. Each stage retains its normal approvals.
+
 | Step | Action |
 | --- | --- |
 | 1. Settings | Domain, LAN interface/address, UUIDs, paths, certificate email and existing SSH administrator |
 | 2. Bootstrap | Debian tools, Docker/Compose, time synchronization and security updates |
-| 3. Storage | Confirm existing ext4 devices, mount/persist UUIDs and select media-compatible numeric user/group IDs |
+| 3. Storage | Confirm the disk assignments, mount/persist the ext4 UUIDs, choose existing or new library paths and select media-compatible user/group IDs |
 | 4. Preparation | Create missing service identities, new directories, keys and networks; start no applications |
 | 5. Credentials | Verify Cloudflare zone/DNS token; collect private dashboard, Authentik and AdGuard credentials |
 | 6. Foundation | Check prerequisites and start infrastructure/identity |
 | 7. Identity/DNS | Provision AdGuard and Authentik; confirm MFA, access denials and router DNS setup |
-| 8. Applications | Select stacks, start them and complete native account/media onboarding; AI is optional |
+| 8. Applications | Prepare the dedicated ttyd SSH credentials, accept the full household installation (including AI and Pinn), then complete native account and media onboarding |
 | 9. Tunnel | Create or verify locally managed tunnel credentials; optional for local-only operation |
 | 10. Publication | Select exact hostnames, verify origin TLS, create DNS CNAMEs and start the tunnel |
 | 11. Operations | Initialize/check backups; install units and explicitly select firewall, timers and boot services |

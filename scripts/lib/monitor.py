@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 import urllib.request
-from homelab import config, mounted, require
+from homelab import config, storage_root, require
 from installer_api import open_api
 
 c=config()
@@ -14,7 +14,7 @@ report={'time':datetime.datetime.now(datetime.timezone.utc).isoformat(),'mounts'
 for prefix in ('MEDIA','DATA'):
     path=c[prefix+'_ROOT']
     try:
-        mounted(path,c[prefix+'_UUID'],media=prefix=='MEDIA')
+        storage_root(c, prefix, media=prefix=='MEDIA')
         usage=shutil.disk_usage(path);percent=round(100*usage.used/usage.total,1)
         report['mounts'][prefix]={'used_percent':percent,'free_bytes':usage.free}
         if percent>=int(c['DISK_WARN']):report['alerts'].append(prefix+(': critical disk usage' if percent>=int(c['DISK_CRITICAL']) else ': disk usage warning'))

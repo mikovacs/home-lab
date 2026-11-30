@@ -11,8 +11,8 @@ def install_units(c, *, target=Path('/etc/systemd/system'), dry=False):
     def mount_unit(path):
         return (h.run(['systemd-escape', '--path', '--suffix=mount', path], capture=True).strip()
                 if not dry else '<escaped-mount>')
-    values = {**c, 'MEDIA_MOUNT': mount_unit(c['MEDIA_ROOT']),
-              'DATA_MOUNT': mount_unit(c['DATA_ROOT']), 'HOST_ENV_FILE': str(h.env_file()),
+    values = {**c, 'MEDIA_MOUNT': mount_unit('/' if 'MEDIA' in h.system_roles(c) else c['MEDIA_ROOT']),
+              'DATA_MOUNT': mount_unit('/' if 'DATA' in h.system_roles(c) else c['DATA_ROOT']), 'HOST_ENV_FILE': str(h.env_file()),
               'STACK_UNIT_TIMEOUT': str(3 * int(h.start_timeout(c)) + 60),
               'DOCKER_UNIT_TIMEOUT': str(network_wait + 300)}
     sources = sorted((h.ROOT / 'config/systemd').glob('homelab-*'))

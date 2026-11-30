@@ -45,6 +45,27 @@ class InstallerUITests(unittest.TestCase):
                 wizard.menu()
             self.assertEqual(installer.Wizard(Path(directory)).state['completed'], ['settings'])
 
+    def test_first_install_resumes_without_repeating_or_advancing_past_decline(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
+            wizard = installer.Wizard(Path(directory))
+            wizard.mark('settings')
+            with patch.object(installer, 'yes', return_value=True), patch.object(wizard, 'settings') as settings, \
+                 patch.object(wizard, 'bootstrap') as bootstrap, patch.object(wizard, 'storage') as storage:
+                wizard.first_install()
+                settings.assert_not_called()
+                bootstrap.assert_called_once()
+                storage.assert_not_called()
+
+    def test_first_install_offers_onboarding_before_tunnel(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
+            wizard = installer.Wizard(Path(directory))
+            wizard.state['completed'] = [row[0] for row in installer.STAGES[:8]]
+            with patch.object(installer, 'yes', side_effect=[True, False]), patch.object(wizard, 'workflow') as flow, \
+                 patch.object(wizard, 'tunnel_credentials') as tunnel:
+                wizard.first_install()
+                flow.assert_called_once()
+                tunnel.assert_not_called()
+
     def test_tools_help_dispatch_and_cancel_preserve_resume_state(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
             wizard = installer.Wizard(Path(directory))
