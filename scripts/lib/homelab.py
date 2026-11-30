@@ -48,7 +48,7 @@ class TunnelRoute(NamedTuple):
 
 TUNNEL_ROUTES = {
     'auth': TunnelRoute('identity', 'http://server:9000', False),
-    'pinn': TunnelRoute('family', 'http://pinn-members:3000', True),
+    'family': TunnelRoute('family', 'http://pinn-members:3000', True),
     'home': TunnelRoute('management', 'http://homepage:3000', True),
     'files': TunnelRoute('storage', 'http://files:8080', False),
     'radarr': TunnelRoute('media', 'http://radarr:7878', True),
@@ -420,7 +420,7 @@ def render(c):
         dynamic['http']['services']['jellyfin-public'] = {
             'loadBalancer': {'servers': [{'url': 'http://jellyfin:8096'}]}}
     remote = [x.strip() for x in c['REMOTE_APPS'].split(',') if x.strip()]
-    require('pinn' not in remote or 'auth' in remote, 'Pinn requires the auth route')
+    require('family' not in remote or 'auth' in remote, 'Pinn requires the auth route')
     require('bazarr' not in remote or ('bazarr' in configured_profiles(c) and 'auth' in remote),
             'Remote Bazarr requires its profile and auth route')
     require(len(remote)==len(set(remote)), 'Duplicate remote application')
@@ -432,12 +432,15 @@ def render(c):
         mids = ['sso@file'] if route.forward_auth else []
         host = name+'.'+c['DOMAIN']
         rule = 'Host(`'+host+'`)'
-        if name == 'pinn':
+        if name == 'family':
             mids = ['beszel-sso@file']
         if name=='hooks':
             rule += ' && PathPrefix(`/webhook/`)'
         dynamic['http']['routers']['remote-'+name] = {'entryPoints':['tunnel'],'rule':rule,'service':'remote-'+name,'tls':{},'middlewares':['headers@file']+mids}
         dynamic['http']['services']['remote-'+name] = {'loadBalancer':{'servers':[{'url':route.origin}]}}
+        if name == 'family':
+            # Only the private router preserves family.DOMAIN at the Pinn origin.
+            dynamic['http']['services']['remote-family']['loadBalancer']['passHostHeader'] = False
         ingress.append({'hostname':host,'service':'https://traefik:8443','originRequest':{'originServerName':host,'httpHostHeader':host}})
     dynamic['http']['routers']['local-hooks']={'entryPoints':['websecure'],'rule':'Host(`hooks.'+c['DOMAIN']+'`) && PathPrefix(`/webhook/`)','tls':{'certResolver':'cloudflare'},'service':'hooks','middlewares':['headers@file']}
     dynamic['http']['services']['hooks']={'loadBalancer':{'servers':[{'url':'http://n8n:5678'}]}}

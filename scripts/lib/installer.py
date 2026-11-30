@@ -430,7 +430,7 @@ class Wizard:
         c = self.c()
         dns = json.loads((Path(c['SECRETS_ROOT']) / 'adguard-admin.json').read_text())
         if yes('Configure AdGuard native admin, chosen upstreams and exact split-DNS service names by local API?'):
-            names = list(REMOTE) + ['family', 'jellyfin', 'traefik', 'adguard', 'monitor', 'docker', 'terminal']
+            names = list(REMOTE) + ['jellyfin', 'traefik', 'adguard', 'monitor', 'docker', 'terminal']
             adguard(AdGuardAPI(dns['username'], dns['password']), dns['username'], dns['password'],
                     c['DOMAIN'], c['LAN_IP'], names, dns['upstreams'])
             self.mark('dns-provisioned')
@@ -1227,11 +1227,11 @@ class Wizard:
         h.require(all(REMOTE[name] in deployed for name in names), 'Start and configure each selected app stack first')
         h.require('bazarr' not in names or 'bazarr' in h.configured_profiles(c), 'Enable Bazarr before publication')
         native_names = {'home': 'homepage', 'torrent': 'qbittorrent', 'ai': 'open-webui',
-                        'status': 'uptime-kuma', 'hooks': 'n8n'}
+                        'status': 'uptime-kuma', 'hooks': 'n8n', 'family': 'pinn'}
         h.require(all(name == 'auth' or onboarding.ok(self.state, native_names.get(name, name), 'confirmed')
                       for name in names), 'Confirm local acceptance for each published application using menu a first')
-        if 'pinn' in names:
-            print('Publish pinn for ordinary Pinn members. Keep family for administration on LAN or Tailscale.')
+        if 'family' in names:
+            print('Use family.DOMAIN everywhere. Tunnel access is for members; administration requires LAN or Tailscale.')
         if 'hooks' in names:
             h.require(yes('Does every published production webhook enforce a secret header/signature, without interactive Cloudflare Access challenges?'),
                       'Authenticated workflow setup is required before publishing hooks')

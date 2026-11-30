@@ -496,7 +496,7 @@ class IdentityAPITests(unittest.TestCase):
         groups = api.authentik(client, 'lab.test')
         self.assertEqual(set(groups), set(__import__('identity_users').GROUPS))
         providers = [data for method, path, data in calls if path == '/providers/proxy/']
-        self.assertEqual(len(providers), 12)
+        self.assertEqual(len(providers), 11)
         self.assertTrue(all(p['mode'] == 'forward_single' and p['skip_path_regex'] == '' for p in providers))
         bindings = [data for method, path, data in calls if path == '/policies/bindings/']
         self.assertTrue(all(b['enabled'] and b['group'] and not b.get('policy') for b in bindings))
@@ -512,7 +512,7 @@ class IdentityAPITests(unittest.TestCase):
         self.assertIn(('PATCH', '/core/users/1/', {'groups': ['builtin-admins', 'homelab-admins']}), calls)
         outpost = next(data for method, path, data in calls if path == '/outposts/instances/embedded/')
         self.assertEqual(outpost['config']['authentik_host'], 'https://auth.lab.test')
-        self.assertEqual(len(outpost['providers']), 12)
+        self.assertEqual(len(outpost['providers']), 11)
 
 
 if __name__ == '__main__': unittest.main()

@@ -15,7 +15,7 @@ Tunnel JSON is stored as `SECRETS_ROOT/tunnel-credentials`, mode 0600, owned by 
 
 ## Publish selected applications
 
-Allowed names: `auth`, `home`, `files`, `radarr`, `sonarr`, `prowlarr`, `bazarr`, `torrent`, `n8n`, `ai`, `status`, `hooks`, `pinn`. Bazarr requires its active profile and the `auth` route. The default list is empty. Include `auth` for remote browser login. Native onboarding and identity acceptance must be complete first.
+Allowed names: `auth`, `home`, `files`, `radarr`, `sonarr`, `prowlarr`, `bazarr`, `torrent`, `n8n`, `ai`, `status`, `hooks`, `family`. Bazarr requires its active profile and the `auth` route. The default list is empty. Include `auth` for remote browser login. Native onboarding and identity acceptance must be complete first.
 
 The wizard verifies each local HTTPS origin with a GET request, checks all DNS conflicts before writing, creates exact CNAMEs, saves the host allowlist, validates generated ingress and recreates cloudflared. The origin probe connects directly to the LAN IP while verifying the service hostname and certificate; it reads response headers without following redirects or downloading the body. This supports applications such as FileBrowser that serve GET but reject HEAD. An unexpected status stops publication and is included in the error; ordinary application 404/5xx responses still fail. Only the hooks probe permits 404 for its nonexistent production webhook path. The wizard never overwrites conflicting DNS records. Local tunnel routers and ingress have a 404 fallback; private admin routers are absent from that entrypoint. Origin TLS verification stays enabled.
 
@@ -87,4 +87,4 @@ Verify public DNS, sign-in and real playback from mobile data with Wi-Fi and Tai
 
 To withdraw access, remove the router forward first, stop/disable `homelab-jellyfin-ddns.timer`, set `JELLYFIN_PUBLIC_ENABLED=no`, render and reapply the firewall. This removes the public route and new-connection allowance; it does not automatically revert DNS or terminate established streams. Review the saved original record before restoring DNS. The installer's tunnel-disable action only controls Cloudflare Tunnel and does not withdraw this separate direct endpoint.
 
-Publish `auth,pinn` for [Pinn member access](family.md). The separate administration hostname `family.DOMAIN` is available on the LAN and via Tailscale.
+Publish `auth,family` for [Pinn member access](family.md). Administration uses the same address through local or Tailscale split DNS.

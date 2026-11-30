@@ -54,7 +54,7 @@ def main():
                 return json.loads(body) if body.startswith('{') else {}
 
             private = 'family.' + c['DOMAIN']
-            public = 'pinn.' + c['DOMAIN']
+            public = 'pinn-members:3000'  # Tunnel backend authority after Traefik
             login = '/api/pinn/login'
             owner = {'hauptadmin': True, 'password': 'Admin'}
             admin = request(private, login, 200, owner)['token']

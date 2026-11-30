@@ -34,8 +34,8 @@ class FamilyTests(unittest.TestCase):
         rows = onboarding_flow.steps(['family'])
         self.assertEqual(rows[0][0], 'pinn-owner')
         self.assertIn('family.lab.test', onboarding_flow.instructions('family', {'DOMAIN': 'lab.test'}))
-        self.assertNotIn('family', installer.REMOTE)
-        self.assertEqual(installer.REMOTE['pinn'], 'family')
+        self.assertNotIn('pinn', installer.REMOTE)
+        self.assertEqual(installer.REMOTE['family'], 'family')
 
     def test_private_route_dashboard_and_monitor_selection(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -59,4 +59,7 @@ class FamilyTests(unittest.TestCase):
             c['REMOTE_APPS'] = 'pinn'
             with self.assertRaises(h.SafetyError): h.render(c)
             c['REMOTE_APPS'] = 'auth,family'
-            with self.assertRaises(h.SafetyError): h.render(c)
+            with patch.object(h, 'render_dockge_stacks'), patch.object(h.os, 'geteuid', return_value=1000):
+                h.render(c)
+            services = json.loads((Path(tmp) / 'traefik/dynamic.yml').read_text())['http']['services']
+            self.assertFalse(services['remote-family']['loadBalancer']['passHostHeader'])

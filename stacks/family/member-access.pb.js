@@ -1,12 +1,12 @@
-// Traefik preserves the original Host on both routers. Only its private LAN/VPN
-// router accepts the administration hostname. Never trust forwarded client IPs here.
+// The private router preserves family.DOMAIN; the tunnel router sends only the
+// internal backend authority. Forwarded headers never select the private path.
 routerUse((e) => {
     if (e.request.host === $os.getenv("HOMELAB_PINN_PRIVATE_HOST")) return e.next();
 
     const path = String(e.request.url.path);
     const method = String(e.request.method);
     const read = method === "GET" || method === "HEAD";
-    const denied = () => e.json(403, {message: "Pinn administration requires the private address."});
+    const denied = () => e.json(403, {message: "Pinn administration requires the home network or Tailscale."});
     if (e.auth && (e.auth.collection().name !== "benutzer" ||
                    e.auth.getString("rolle") !== "mitglied")) return denied();
 

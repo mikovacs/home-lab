@@ -35,7 +35,7 @@ def main():
         c = h.config(example=True)
         c.update(RUNTIME_ROOT=str(base), SECRETS_ROOT=str(base / 'secrets'),
                  DOMAIN='audit.test', IDENTITY_READY='yes', REMOTE_READY='yes',
-                 REMOTE_APPS='auth,home,hooks,pinn', JELLYFIN_PUBLIC_ENABLED='yes', PUID=str(os.getuid()), PGID=str(os.getgid()))
+                 REMOTE_APPS='auth,home,hooks,family', JELLYFIN_PUBLIC_ENABLED='yes', PUID=str(os.getuid()), PGID=str(os.getgid()))
         for path in ('traefik', 'homepage', 'secrets'):
             (base / path).mkdir()
         h.render(c)
@@ -82,9 +82,10 @@ def main():
                     'class Handler(BaseHTTPRequestHandler):\n'
                     ' def do_GET(self):\n'
                     '  code=204\n'
-                    '  if self.server.server_port==8090:\n'
+                    '  if self.path=="/test-origin": code=204 if self.headers.get("Host")=="pinn-members:3000" else 403\n'
+                    '  elif self.server.server_port==8090:\n'
                     '   code=204 if self.headers.get("Authorization")=="audit-native-token" else 401\n'
-                    '  elif self.path.startswith("/outpost.goauthentik.io/auth/") and self.headers.get("X-Forwarded-Host","").startswith(("monitor.", "pinn.")):\n'
+                    '  elif self.path.startswith("/outpost.goauthentik.io/auth/") and self.headers.get("X-Forwarded-Host","").startswith(("monitor.", "family.")):\n'
                     '   code=204 if self.headers.get("Cookie")=="audit-session=allowed" else 401\n'
                     '   if self.headers.get("Authorization"): code=418\n'
                     '  self.send_response(code); self.end_headers()\n'
@@ -174,12 +175,13 @@ def main():
                          'monitor.audit.test', 'plex.audit.test', 'jellyfin.audit.test', 'auth.audit.test.evil.test', 'evil.test'):
                 for path in ('/', '/outpost.goauthentik.io/ping'):
                     assert status(host, path, {'X-Forwarded-Host': 'auth.audit.test', 'X-Forwarded-For': '127.0.0.1'}) == 404, (host, path)
-            assert status('pinn.audit.test', '/') == 401
-            assert status('pinn.audit.test', '/', native) == 401
-            assert status('pinn.audit.test', '/', {**native, **session}) == 204
-            assert status('pinn.audit.test', '/outpost.goauthentik.io/callback') == 204
-            assert status('family.audit.test', '/auth/oidc/callback') == 404
-            assert status('family.audit.test', '/dav/') == 404
+            assert status('family.audit.test', '/') == 401
+            assert status('family.audit.test', '/', native) == 401
+            assert status('family.audit.test', '/', {**native, **session}) == 204
+            assert status('family.audit.test', '/test-origin', {**session, 'X-Forwarded-Host': 'family.audit.test'}) == 204
+            assert status('family.audit.test', '/outpost.goauthentik.io/callback') == 204
+            assert status('pinn.audit.test', '/auth/oidc/callback') == 404
+            assert status('pinn.audit.test', '/dav/') == 404
             assert status('hooks.audit.test', '/webhook/probe') == 204
             for path in ('/rest/settings', '/webhook-test/probe', '/webhook/../rest/settings',
                          '/webhook/%2e%2e/rest/settings', '/outpost.goauthentik.io/ping'):
@@ -191,8 +193,8 @@ def main():
                 if time.monotonic() >= deadline: raise AssertionError('Public Jellyfin disable did not apply')
                 time.sleep(0.2)
             wait_status('auth.audit.test', 404)
-            assert status('family.audit.test', '/auth/oidc/callback') == 404
-            assert status('family.audit.test', '/dav/') == 404
+            assert status('pinn.audit.test', '/auth/oidc/callback') == 404
+            assert status('pinn.audit.test', '/dav/') == 404
             assert status('hooks.audit.test', '/webhook/probe') == 404
             assert status('home.audit.test', '/outpost.goauthentik.io/ping') == 404
             docker('exec', name + '-origin', 'python', '-c', probe)

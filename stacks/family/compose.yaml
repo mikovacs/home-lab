@@ -48,10 +48,6 @@ services:
       traefik.http.routers.family.entrypoints: websecure
       traefik.http.routers.family.tls.certresolver: cloudflare
       traefik.http.routers.family.middlewares: family-private@file,beszel-sso@file,headers@file
-      traefik.http.routers.pinn-members.rule: Host(`pinn.${DOMAIN}`)
-      traefik.http.routers.pinn-members.entrypoints: websecure
-      traefik.http.routers.pinn-members.tls.certresolver: cloudflare
-      traefik.http.routers.pinn-members.middlewares: beszel-sso@file,headers@file
       traefik.http.services.family.loadbalancer.server.port: '3000'
 networks:
   proxy:
